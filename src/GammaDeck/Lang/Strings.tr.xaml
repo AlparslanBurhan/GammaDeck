@@ -30,8 +30,8 @@
     <sys:String x:Key="NewProfile">Profil</sys:String>
 
     <sys:String x:Key="Options">SEÇENEKLER</sys:String>
-    <sys:String x:Key="Reapply">2,5 sn'de bir yeniden uygula (bazı tam ekran oyunlar sıfırlar)</sys:String>
-    <sys:String x:Key="AutoProfile">Eşleşen uygulama odaklandığında profili otomatik değiştir</sys:String>
+    <sys:String x:Key="Reapply">2,5 sn'de bir yeniden uygula</sys:String>
+    <sys:String x:Key="AutoProfile">Eşleşen uygulamada otomatik geç</sys:String>
     <sys:String x:Key="ApplyOnStartup">Açılışta son aktif profili uygula</sys:String>
     <sys:String x:Key="StartWithWindows">Windows ile başlat (tepside)</sys:String>
     <sys:String x:Key="ResetHotkey">Sıfırlama kısayolu</sys:String>
@@ -55,6 +55,80 @@
     <sys:String x:Key="StatusRejected">Windows bu eğriyi reddetti. Daha hafif değerler kullanın veya tam aralığı açın.</sys:String>
     <sys:String x:Key="StatusHotkeyFailed">Kısayol kaydedilemedi (kullanımda veya geçersiz): {0}</sys:String>
     <sys:String x:Key="StatusReset">Orijinal ekran renkleri geri yüklendi.</sys:String>
+
+    <!-- v1.2 -->
+    <sys:String x:Key="PowerTip">Aç / kapat (kapalıyken orijinal ekran döner, ayarlar saklanır)</sys:String>
+    <sys:String x:Key="ShowOnScreen">Ekranda göster</sys:String>
+    <sys:String x:Key="ShowOnScreenTip">Kapalı: sadece önizleme üzerinde düzenlersiniz, ekran değişmez.</sys:String>
+    <sys:String x:Key="CaptureScreen">Ekranı yakala</sys:String>
+    <sys:String x:Key="CaptureScreenTip">Seçili ekranın görüntüsünü önizleme resmi olarak kullan</sys:String>
+    <sys:String x:Key="LoadImage">Resim yükle</sys:String>
+    <sys:String x:Key="TestPattern">Test deseni</sys:String>
+    <sys:String x:Key="Original">Orijinal</sys:String>
+    <sys:String x:Key="Adjusted">Ayarlı</sys:String>
+    <sys:String x:Key="LiveOnScreen">Ekranda canlı</sys:String>
+    <sys:String x:Key="CaptureHint">Ekran görüntüsü alındı. Önce / sonra karşılaştırması için "Ekranda göster"i kapatın.</sys:String>
+    <sys:String x:Key="TabAdjust">Ayarlar</sys:String>
+    <sys:String x:Key="TabCurves">Eğriler</sys:String>
+    <sys:String x:Key="TabChannels">Kanallar</sys:String>
+    <sys:String x:Key="ResetAll">Hepsini sıfırla</sys:String>
+    <sys:String x:Key="ResetParamTip">Sıfırlamak için çift tıklayın</sys:String>
+    <sys:String x:Key="ResetSectionTip">Bu bölümü sıfırla</sys:String>
+    <sys:String x:Key="EditingTarget">Düzenlenen: {0}</sys:String>
+    <sys:String x:Key="ManualSettings">Manuel</sys:String>
+    <sys:String x:Key="StateOn">Açık</sys:String>
+    <sys:String x:Key="StateOff">Kapalı</sys:String>
+
+    <sys:String x:Key="SectionLight">Işık</sys:String>
+    <sys:String x:Key="Exposure">Pozlama</sys:String>
+    <sys:String x:Key="BlackPoint">Siyah Noktası</sys:String>
+    <sys:String x:Key="BlackLevel">Siyah Seviyesi</sys:String>
+    <sys:String x:Key="WhiteLevel">Beyaz Seviyesi</sys:String>
+    <sys:String x:Key="Shadows">Gölgeler</sys:String>
+    <sys:String x:Key="Highlights">Parlak Tonlar</sys:String>
+
+    <sys:String x:Key="SectionColor">Renk</sys:String>
+    <sys:String x:Key="Saturation">Doygunluk</sys:String>
+    <sys:String x:Key="Temperature">Sıcaklık</sys:String>
+    <sys:String x:Key="GreenMagenta">Yeşil – Magenta</sys:String>
+    <sys:String x:Key="TintColor">Ton Rengi</sys:String>
+    <sys:String x:Key="TintStrength">Ton Gücü</sys:String>
+    <sys:String x:Key="MatrixNote">Doygunluk, Siyah-Beyaz ve Renk Körlüğü Windows'un renk filtresi motorunu kullanır: tüm monitörleri etkiler ve oyunlarda pencereli / kenarlıksız mod gerektirir.</sys:String>
+
+    <sys:String x:Key="SectionSharpen">Keskinlik</sys:String>
+    <sys:String x:Key="SharpAmount">Miktar</sys:String>
+    <sys:String x:Key="SharpNote">Monitörün kendi keskinlik ayarını DDC/CI ile değiştirir (monitör menüsündeki gibi).</sys:String>
+    <sys:String x:Key="SharpUnsupported">Bu ekran DDC/CI'a cevap vermiyor (laptop ekranları genelde vermez; masaüstü monitörlerde monitör menüsünden DDC/CI'ı açın).</sys:String>
+    <sys:String x:Key="SectionBlackWhite">Siyah &amp; Beyaz</sys:String>
+    <sys:String x:Key="Strength">Güç</sys:String>
+    <sys:String x:Key="SectionColorblind">Renk Körlüğü</sys:String>
+    <sys:String x:Key="ColorblindType">Tür</sys:String>
+    <sys:String x:Key="Protanopia">Protanopi (kırmızı)</sys:String>
+    <sys:String x:Key="Deuteranopia">Döteranopi (yeşil)</sys:String>
+    <sys:String x:Key="Tritanopia">Tritanopi (mavi)</sys:String>
+
+    <sys:String x:Key="ChannelRed">Kırmızı</sys:String>
+    <sys:String x:Key="ChannelGreen">Yeşil</sys:String>
+    <sys:String x:Key="ChannelBlue">Mavi</sys:String>
+    <sys:String x:Key="ChannelsHint">Kanal bazında ince ayar; Ayarlar sekmesinden sonra uygulanır.</sys:String>
+    <sys:String x:Key="CurveMaster">RGB</sys:String>
+    <sys:String x:Key="CurvesHint">Nokta eklemek için tıklayın, taşımak için sürükleyin, silmek için sağ tıklayın.</sys:String>
+    <sys:String x:Key="ResetCurve">Eğriyi sıfırla</sys:String>
+
+    <sys:String x:Key="PresetDefault">Varsayılan</sys:String>
+    <sys:String x:Key="PresetNight">Gece</sys:String>
+    <sys:String x:Key="PresetVivid">Canlı</sys:String>
+    <sys:String x:Key="PresetWarm">Sıcak</sys:String>
+    <sys:String x:Key="PresetCinema">Sinema</sys:String>
+    <sys:String x:Key="PresetDaylight">Gündüz</sys:String>
+
+    <sys:String x:Key="StatusEffectFailed">Windows renk filtresi motoru başlatılamadı; doygunluk / siyah-beyaz / renk körlüğü çalışmıyor.</sys:String>
+    <sys:String x:Key="StatusSaved">Profil kaydedildi: {0}</sys:String>
+
+    <sys:String x:Key="ScreenDim">Ekran karartma</sys:String>
+    <sys:String x:Key="EyeCare">Göz koruma</sys:String>
+    <sys:String x:Key="OpenApp">GammaDeck</sys:String>
+    <sys:String x:Key="OpenAppSub">Tüm ayarlar</sys:String>
 
     <sys:String x:Key="TrayShow">Göster</sys:String>
     <sys:String x:Key="TrayReset">Varsayılana sıfırla</sys:String>

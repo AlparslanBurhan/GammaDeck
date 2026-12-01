@@ -5,7 +5,10 @@ using System.Runtime.InteropServices;
 
 namespace GammaDeck;
 
-public sealed record MonitorInfo(string DeviceName, string Label);
+public sealed record MonitorInfo(string DeviceName, string Label)
+{
+    public override string ToString() => Label;
+}
 
 /// <summary>
 /// Reads and writes the GPU output gamma ramp per display via GDI.

@@ -1,0 +1,147 @@
+using System;
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace GammaDeck;
+
+/// <summary>Small panel shown above the tray icon: power, profile tiles, screen dim, eye care.</summary>
+public partial class QuickPanel : Window
+{
+    private readonly MainWindow _owner;
+    private DateTime _hiddenAt = DateTime.MinValue;
+    private bool _suppress;
+    private bool _closing;
+
+    internal QuickPanel(MainWindow owner)
+    {
+        InitializeComponent();
+        _owner = owner;
+        SizeChanged += (_, _) => PlaceAboveTray();
+    }
+
+    /// <summary>Tray left-click.</summary>
+    internal void Toggle()
+    {
+        if (IsVisible) { Hide(); return; }
+        // A click on the tray icon first deactivates (hides) the panel; don't reopen it on that same click.
+        if ((DateTime.Now - _hiddenAt).TotalMilliseconds < 300) return;
+        Show();
+        Refresh();
+        PlaceAboveTray();
+        Activate();
+    }
+
+    private void PlaceAboveTray()
+    {
+        var area = SystemParameters.WorkArea;
+        Left = area.Right - ActualWidth - 4;
+        Top = area.Bottom - ActualHeight - 4;
+    }
+
+    /// <summary>Re-reads state from the main window. Cheap no-op while hidden.</summary>
+    internal void Refresh()
+    {
+        if (!IsVisible) return;
+        _suppress = true;
+
+        PowerButton.IsChecked = _owner.IsLive;
+        string active = _owner.ActiveProfileName;
+        ProfileText.Text = string.IsNullOrEmpty(active) ? Loc.T("ManualSettings") : active;
+        StateText.Text = _owner.IsLive ? Loc.T("StateOn") : Loc.T("StateOff");
+
+        string hotkey = "";
+        foreach (var p in _owner.Profiles)
+            if (p.Name == active) hotkey = p.Hotkey;
+        HotkeyText.Text = hotkey;
+        HotkeyBadge.Visibility = hotkey.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        var overlay = _owner.Overlay;
+        if (Math.Abs(DimSlider.Value - overlay.DimPercent) > 0.5) DimSlider.Value = overlay.DimPercent;
+        DimValue.Text = $"{overlay.DimPercent:0}%";
+        EyeCareState.Text = overlay.EyeCare ? Loc.T("StateOn") : Loc.T("StateOff");
+        EyeCareButton.BorderBrush = overlay.EyeCare ? (Brush)FindResource("Accent") : Brushes.Transparent;
+
+        BuildTiles(active);
+        _suppress = false;
+    }
+
+    private void BuildTiles(string active)
+    {
+        TilePanel.Children.Clear();
+        var source = _owner.PreviewSource?.Thumbnail(184);
+        foreach (var profile in _owner.Profiles)
+        {
+            var p = profile;
+            var stack = new StackPanel();
+            if (source != null)
+            {
+                var bmp = new WriteableBitmap(source.Width, source.Height, 96, 96, PixelFormats.Bgra32, null);
+                source.RenderInto(bmp, p.Settings);
+                stack.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(5),
+                    ClipToBounds = true,
+                    Height = 52,
+                    Child = new Image { Source = bmp, Stretch = Stretch.UniformToFill },
+                });
+            }
+            stack.Children.Add(new TextBlock
+            {
+                Text = p.Name, FontSize = 11, Margin = new Thickness(0, 5, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis, HorizontalAlignment = HorizontalAlignment.Center,
+            });
+
+            var tile = new Button
+            {
+                Style = (Style)FindResource("Tile"), Width = 96, Margin = new Thickness(0, 0, 6, 6), Padding = new Thickness(5),
+                Content = stack, ToolTip = string.IsNullOrEmpty(p.Hotkey) ? p.Name : $"{p.Name}  ({p.Hotkey})",
+                BorderBrush = p.Name == active ? (Brush)FindResource("Accent") : Brushes.Transparent,
+            };
+            tile.Click += (_, _) => _owner.QuickApplyProfile(p);
+            TilePanel.Children.Add(tile);
+        }
+    }
+
+    private void PowerButton_Click(object sender, RoutedEventArgs e) => _owner.SetLive(PowerButton.IsChecked == true);
+
+    private void DimSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        DimValue.Text = $"{e.NewValue:0}%";
+        if (_suppress) return;
+        _owner.SetOverlay(e.NewValue, _owner.Overlay.EyeCare);
+    }
+
+    private void EyeCare_Click(object sender, RoutedEventArgs e) =>
+        _owner.SetOverlay(_owner.Overlay.DimPercent, !_owner.Overlay.EyeCare);
+
+    private void Open_Click(object sender, RoutedEventArgs e) => _owner.QuickOpen();
+
+    private void Reset_Click(object sender, RoutedEventArgs e) => _owner.QuickReset();
+
+    private void Quit_Click(object sender, RoutedEventArgs e) => _owner.QuickExit();
+
+    private void Window_Deactivated(object sender, EventArgs e)
+    {
+        _hiddenAt = DateTime.Now;
+        Hide();
+    }
+
+    internal void CloseForGood()
+    {
+        _closing = true;
+        Close();
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_closing)
+        {
+            e.Cancel = true;
+            Hide();
+        }
+        base.OnClosing(e);
+    }
+}

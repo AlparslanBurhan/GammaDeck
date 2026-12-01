@@ -1,0 +1,157 @@
+using System;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+
+namespace GammaDeck;
+
+/// <summary>
+/// Label + value + slider row. The accent fill runs from the default value to the current value,
+/// so it is obvious what was changed. Double-click the label to reset; type into the value to set it.
+/// </summary>
+internal sealed class ParamSlider : UserControl
+{
+    private const double ThumbWidth = 18;
+
+    private readonly Slider _slider;
+    private readonly TextBox _valueBox;
+    private readonly Rectangle _fill;
+    private readonly Border _track;
+    private readonly Canvas _canvas;
+    private readonly Func<double, string> _format;
+    private bool _silent;
+
+    public double Default { get; }
+
+    /// <summary>Raised when the user changes the value (not when set from code).</summary>
+    public event Action<double>? ValueChanged;
+
+    public ParamSlider(string labelKey, double min, double max, double defaultValue, double step,
+                       Func<double, string> format, Brush? trackBrush = null)
+    {
+        Default = defaultValue;
+        _format = format;
+        Margin = new Thickness(0, 2, 0, 4);
+
+        var label = new TextBlock { Foreground = (Brush)FindResource("Text"), VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
+        label.SetResourceReference(TextBlock.TextProperty, labelKey);
+        label.SetResourceReference(ToolTipProperty, "ResetParamTip");
+        label.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ClickCount == 2) { SetValueFromUser(Default); e.Handled = true; }
+        };
+
+        _valueBox = new TextBox
+        {
+            Style = (Style)FindResource("ValueBox"),
+            Width = 64,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            FontSize = 12,
+        };
+        _valueBox.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) { Commit(); Keyboard.ClearFocus(); e.Handled = true; }
+            else if (e.Key == Key.Escape) { Keyboard.ClearFocus(); UpdateText(); e.Handled = true; }
+        };
+        _valueBox.LostKeyboardFocus += (_, _) => Commit();
+
+        _track = new Border
+        {
+            Height = trackBrush != null ? 6 : 4,
+            CornerRadius = new CornerRadius(3),
+            Background = trackBrush ?? (Brush)FindResource("Line"),
+            Margin = new Thickness(ThumbWidth / 2, 0, ThumbWidth / 2, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _fill = new Rectangle
+        {
+            Height = 4, RadiusX = 2, RadiusY = 2,
+            Fill = (Brush)FindResource("Accent"),
+            Visibility = trackBrush != null ? Visibility.Collapsed : Visibility.Visible,
+        };
+        _canvas = new Canvas { IsHitTestVisible = false };
+        _canvas.Children.Add(_fill);
+
+        _slider = new Slider
+        {
+            Style = (Style)FindResource("ParamSliderStyle"),
+            Minimum = min, Maximum = max, Value = defaultValue,
+            SmallChange = step, LargeChange = step * 10,
+            TickFrequency = step, IsSnapToTickEnabled = true,
+        };
+        _slider.ValueChanged += (_, e) =>
+        {
+            UpdateFill();
+            UpdateText();
+            if (!_silent) ValueChanged?.Invoke(e.NewValue);
+        };
+
+        var sliderGrid = new Grid { Height = 18 };
+        sliderGrid.Children.Add(_track);
+        sliderGrid.Children.Add(_canvas);
+        sliderGrid.Children.Add(_slider);
+        sliderGrid.SizeChanged += (_, _) => UpdateFill();
+
+        var top = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(_valueBox, Dock.Right);
+        top.Children.Add(_valueBox);
+        top.Children.Add(label);
+
+        var root = new StackPanel();
+        root.Children.Add(top);
+        root.Children.Add(sliderGrid);
+        Content = root;
+
+        UpdateText();
+    }
+
+    public double Value
+    {
+        get => _slider.Value;
+        set
+        {
+            _silent = true;
+            _slider.Value = value;
+            _silent = false;
+            UpdateFill();
+            UpdateText();
+        }
+    }
+
+    private void SetValueFromUser(double v) => _slider.Value = Math.Clamp(v, _slider.Minimum, _slider.Maximum);
+
+    private void Commit()
+    {
+        string s = _valueBox.Text.Trim().TrimEnd('%', 'K', 'k', '°').Trim().Replace(',', '.');
+        if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v))
+            SetValueFromUser(v);
+        UpdateText();
+    }
+
+    private void UpdateText()
+    {
+        if (!_valueBox.IsKeyboardFocused) _valueBox.Text = _format(_slider.Value);
+        _valueBox.Foreground = (Brush)FindResource(Math.Abs(_slider.Value - Default) < 1e-9 ? "Dim" : "Text");
+    }
+
+    private void UpdateFill()
+    {
+        double w = _canvas.ActualWidth;
+        if (w <= 0 || _fill.Visibility != Visibility.Visible) return;
+        double X(double v) => ThumbWidth / 2 + (v - _slider.Minimum) / (_slider.Maximum - _slider.Minimum) * (w - ThumbWidth);
+        double a = X(Default), b = X(_slider.Value);
+        Canvas.SetLeft(_fill, Math.Min(a, b));
+        Canvas.SetTop(_fill, (_canvas.ActualHeight - _fill.Height) / 2);
+        _fill.Width = Math.Abs(b - a);
+    }
+
+    // ---- Formatters ----
+    public static string Fixed2(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
+    public static string Signed(double v) => v.ToString("+0;-0;0", CultureInfo.InvariantCulture);
+    public static string Percent(double v) => v.ToString("0", CultureInfo.InvariantCulture) + "%";
+    public static string Kelvin(double v) => v.ToString("0", CultureInfo.InvariantCulture) + " K";
+    public static string Degrees(double v) => v.ToString("0", CultureInfo.InvariantCulture) + "°";
+}

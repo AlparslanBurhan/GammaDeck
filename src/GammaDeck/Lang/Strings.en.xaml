@@ -30,8 +30,8 @@
     <sys:String x:Key="NewProfile">Profile</sys:String>
 
     <sys:String x:Key="Options">OPTIONS</sys:String>
-    <sys:String x:Key="Reapply">Re-apply every 2.5 s (some fullscreen games reset it)</sys:String>
-    <sys:String x:Key="AutoProfile">Auto-switch profile when matching app is focused</sys:String>
+    <sys:String x:Key="Reapply">Re-apply every 2.5 s</sys:String>
+    <sys:String x:Key="AutoProfile">Auto-switch for matching apps</sys:String>
     <sys:String x:Key="ApplyOnStartup">Apply last active profile on startup</sys:String>
     <sys:String x:Key="StartWithWindows">Start with Windows (in tray)</sys:String>
     <sys:String x:Key="ResetHotkey">Reset hotkey</sys:String>
@@ -55,6 +55,80 @@
     <sys:String x:Key="StatusRejected">Windows rejected this ramp. Use milder values or unlock the full range.</sys:String>
     <sys:String x:Key="StatusHotkeyFailed">Hotkey not registered (in use or invalid): {0}</sys:String>
     <sys:String x:Key="StatusReset">Original screen colors restored.</sys:String>
+
+    <!-- v1.2 -->
+    <sys:String x:Key="PowerTip">On / off (off restores the original screen, settings are kept)</sys:String>
+    <sys:String x:Key="ShowOnScreen">Show on screen</sys:String>
+    <sys:String x:Key="ShowOnScreenTip">Off: edit against the preview only, the screen stays untouched.</sys:String>
+    <sys:String x:Key="CaptureScreen">Capture screen</sys:String>
+    <sys:String x:Key="CaptureScreenTip">Use a screenshot of the selected display as the preview image</sys:String>
+    <sys:String x:Key="LoadImage">Load image</sys:String>
+    <sys:String x:Key="TestPattern">Test pattern</sys:String>
+    <sys:String x:Key="Original">Original</sys:String>
+    <sys:String x:Key="Adjusted">Adjusted</sys:String>
+    <sys:String x:Key="LiveOnScreen">Live on screen</sys:String>
+    <sys:String x:Key="CaptureHint">Screenshot captured. Turn "Show on screen" off to compare before / after.</sys:String>
+    <sys:String x:Key="TabAdjust">Adjust</sys:String>
+    <sys:String x:Key="TabCurves">Curves</sys:String>
+    <sys:String x:Key="TabChannels">Channels</sys:String>
+    <sys:String x:Key="ResetAll">Reset all</sys:String>
+    <sys:String x:Key="ResetParamTip">Double-click to reset</sys:String>
+    <sys:String x:Key="ResetSectionTip">Reset this section</sys:String>
+    <sys:String x:Key="EditingTarget">Editing: {0}</sys:String>
+    <sys:String x:Key="ManualSettings">Manual</sys:String>
+    <sys:String x:Key="StateOn">On</sys:String>
+    <sys:String x:Key="StateOff">Off</sys:String>
+
+    <sys:String x:Key="SectionLight">Light</sys:String>
+    <sys:String x:Key="Exposure">Exposure</sys:String>
+    <sys:String x:Key="BlackPoint">Black Point</sys:String>
+    <sys:String x:Key="BlackLevel">Black Level</sys:String>
+    <sys:String x:Key="WhiteLevel">White Level</sys:String>
+    <sys:String x:Key="Shadows">Shadows</sys:String>
+    <sys:String x:Key="Highlights">Highlights</sys:String>
+
+    <sys:String x:Key="SectionColor">Color</sys:String>
+    <sys:String x:Key="Saturation">Saturation</sys:String>
+    <sys:String x:Key="Temperature">Temperature</sys:String>
+    <sys:String x:Key="GreenMagenta">Green – Magenta</sys:String>
+    <sys:String x:Key="TintColor">Tint Color</sys:String>
+    <sys:String x:Key="TintStrength">Tint Strength</sys:String>
+    <sys:String x:Key="MatrixNote">Saturation, Black &amp; White and Colorblind use the Windows color filter engine: they affect all monitors and need windowed / borderless mode in games.</sys:String>
+
+    <sys:String x:Key="SectionSharpen">Sharpen</sys:String>
+    <sys:String x:Key="SharpAmount">Amount</sys:String>
+    <sys:String x:Key="SharpNote">Sets the monitor's own sharpness over DDC/CI, like its on-screen menu.</sys:String>
+    <sys:String x:Key="SharpUnsupported">This display does not answer DDC/CI (laptop panels usually don't; on desktop monitors enable DDC/CI in the monitor menu).</sys:String>
+    <sys:String x:Key="SectionBlackWhite">Black &amp; White</sys:String>
+    <sys:String x:Key="Strength">Strength</sys:String>
+    <sys:String x:Key="SectionColorblind">Colorblind</sys:String>
+    <sys:String x:Key="ColorblindType">Type</sys:String>
+    <sys:String x:Key="Protanopia">Protanopia (red)</sys:String>
+    <sys:String x:Key="Deuteranopia">Deuteranopia (green)</sys:String>
+    <sys:String x:Key="Tritanopia">Tritanopia (blue)</sys:String>
+
+    <sys:String x:Key="ChannelRed">Red</sys:String>
+    <sys:String x:Key="ChannelGreen">Green</sys:String>
+    <sys:String x:Key="ChannelBlue">Blue</sys:String>
+    <sys:String x:Key="ChannelsHint">Per-channel fine tuning, applied after the Adjust tab.</sys:String>
+    <sys:String x:Key="CurveMaster">RGB</sys:String>
+    <sys:String x:Key="CurvesHint">Click to add a point, drag to move it, right-click to remove it.</sys:String>
+    <sys:String x:Key="ResetCurve">Reset curve</sys:String>
+
+    <sys:String x:Key="PresetDefault">Default</sys:String>
+    <sys:String x:Key="PresetNight">Night</sys:String>
+    <sys:String x:Key="PresetVivid">Vivid</sys:String>
+    <sys:String x:Key="PresetWarm">Warm</sys:String>
+    <sys:String x:Key="PresetCinema">Cinema</sys:String>
+    <sys:String x:Key="PresetDaylight">Daylight</sys:String>
+
+    <sys:String x:Key="StatusEffectFailed">The Windows color filter engine could not be started; saturation / B&amp;W / colorblind have no effect.</sys:String>
+    <sys:String x:Key="StatusSaved">Profile saved: {0}</sys:String>
+
+    <sys:String x:Key="ScreenDim">Screen dim</sys:String>
+    <sys:String x:Key="EyeCare">Eye care</sys:String>
+    <sys:String x:Key="OpenApp">GammaDeck</sys:String>
+    <sys:String x:Key="OpenAppSub">All settings</sys:String>
 
     <sys:String x:Key="TrayShow">Show</sys:String>
     <sys:String x:Key="TrayReset">Reset to default</sys:String>

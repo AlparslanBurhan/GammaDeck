@@ -14,6 +14,8 @@ public sealed class Profile
     /// <summary>Optional foreground executable name(s), comma-separated (e.g. EscapeFromTarkov.exe).</summary>
     public string ProcessName { get; set; } = "";
     public ColorSettings Settings { get; set; } = new();
+
+    public override string ToString() => Name;
 }
 
 /// <summary>Persisted as JSON in %AppData%\GammaDeck\config.json.</summary>
@@ -26,6 +28,12 @@ public sealed class AppConfig
     public bool ApplyOnStartup { get; set; } = false;
     public string LastProfile { get; set; } = "";
     public string ResetHotkey { get; set; } = "Ctrl+Alt+0";
+    /// <summary>Tray quick panel: screen dim 0..80 %.</summary>
+    public double DimPercent { get; set; }
+    /// <summary>Tray quick panel: warm "eye care" tint on top of the active profile.</summary>
+    public bool EyeCare { get; set; }
+    /// <summary>Image used by the preview; empty = built-in test pattern.</summary>
+    public string PreviewImage { get; set; } = "";
     public List<Profile> Profiles { get; set; } = new();
 
     internal static readonly string Dir =
@@ -40,7 +48,9 @@ public sealed class AppConfig
         if (!File.Exists(filePath)) return CreateDefault();
         try
         {
-            return JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(filePath), Options) ?? CreateDefault();
+            var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(filePath), Options) ?? CreateDefault();
+            foreach (var p in cfg.Profiles) p.Settings.MigrateUniformChannels();
+            return cfg;
         }
         catch (Exception)
         {
@@ -65,7 +75,7 @@ public sealed class AppConfig
         Profiles =
         {
             new Profile { Name = "Desktop", Hotkey = "Ctrl+Alt+1" },
-            new Profile { Name = "Tarkov Night", Hotkey = "Ctrl+Alt+2", Settings = ColorSettings.Uniform(1.6, 5, 0) },
+            new Profile { Name = "Tarkov Night", Hotkey = "Ctrl+Alt+2", Settings = new ColorSettings { Gamma = 1.6, Brightness = 5, Shadows = 30 } },
         },
     };
 }

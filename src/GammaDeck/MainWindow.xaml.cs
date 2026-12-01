@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -9,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
@@ -27,14 +27,20 @@ public partial class MainWindow : Window
     private readonly Forms.NotifyIcon _tray;
     private readonly DispatcherTimer _reapplyTimer = new() { Interval = TimeSpan.FromSeconds(2.5) };
     private readonly DispatcherTimer _autoTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(30) };
+    private readonly DispatcherTimer _sharpTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly Dictionary<int, Action> _hotkeys = new();
     private readonly AutoProfileTracker _autoTracker = new();
+    private readonly QuickPanel _quick;
 
     private sealed record AppliedEntry(ColorSettings Settings, ushort[] Ramp);
 
     /// <summary>Settings currently applied per display (device name). Re-applied by the timer.</summary>
     private readonly Dictionary<string, AppliedEntry> _applied = new();
     private readonly ushort[] _reapplyReadBuffer = new ushort[768];
+
+    /// <summary>Settings whose color matrix (saturation etc.) is active; the matrix is global to all monitors.</summary>
+    private ColorSettings? _effectSettings;
 
     /// <summary>Snapshot of manual state before auto-profile activated, restored when leaving the app.</summary>
     private readonly Dictionary<string, ColorSettings> _preAutoApplied = new();
@@ -45,18 +51,36 @@ public partial class MainWindow : Window
     /// <summary>What the sliders edit; applied to the display(s) selected in MonitorBox.</summary>
     private ColorSettings _current = new();
     private string _activeProfileName = "";
-    private int _channel = -1; // -1 = all channels, 0/1/2 = R/G/B
+    private bool _live = true;
+    private QuickOverlay _overlay;
     private bool _suppress = true; // ignore control events while filling controls from code
     private bool _rangeJustSet;
     private bool _checkingUpdates;
     private bool _closed;
     private UpdateInfo? _availableUpdate;
 
+    // Adjustment controls.
+    private sealed record SliderBinding(ParamSlider Slider, Func<ColorSettings, double> Get, Action<ColorSettings, double> Set);
+    private readonly List<SliderBinding> _bindings = new();
+    private ParamSlider _sharpSlider = null!;
+    private TextBlock _sharpNote = null!;
+    private ComboBox _colorblindBox = null!;
+    private readonly CurveEditor _curveEditor = new();
+    private int _curveIndex;
+
+    // Preview.
+    private PreviewImage _previewSource = null!;
+    private WriteableBitmap _originalBmp = null!;
+    private WriteableBitmap _adjustedBmp = null!;
+    private double _splitRatio = 0.5;
+    private bool _draggingSplit;
+
     public MainWindow(GammaService gamma, AppConfig config)
     {
         InitializeComponent();
         _gamma = gamma;
         _config = config;
+        _overlay = new QuickOverlay(config.DimPercent, config.EyeCare);
 
         // The handle must exist even when starting hidden in the tray, for hotkeys.
         _hwnd = new WindowInteropHelper(this).EnsureHandle();
@@ -68,11 +92,20 @@ public partial class MainWindow : Window
             Text = "GammaDeck",
             Visible = true,
         };
-        _tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) ShowFromTray(); };
+        _tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) _quick!.Toggle(); };
+        _tray.MouseDoubleClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) ShowFromTray(); };
+        _quick = new QuickPanel(this);
 
         _reapplyTimer.Tick += (_, _) => Reapply();
         _autoTimer.Tick += (_, _) => CheckForegroundApp();
+        _previewTimer.Tick += (_, _) => { _previewTimer.Stop(); RenderPreview(); };
+        _sharpTimer.Tick += (_, _) => { _sharpTimer.Stop(); PushSharpness(); };
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+
+        BuildAdjustPanel();
+        BuildChannelsPanel();
+        BuildCurvesPage();
+        BuildPresetBar();
 
         FillMonitors(0);
         FillProfiles(0);
@@ -84,6 +117,7 @@ public partial class MainWindow : Window
         VersionText.Text = UpdateChecker.CurrentVersionText;
         _suppress = false;
 
+        LoadPreviewSource();
         LoadSliders();
         _reapplyTimer.IsEnabled = _config.Reapply;
         UpdateAutoTimerState();
@@ -91,16 +125,39 @@ public partial class MainWindow : Window
         RegisterHotkeys();
         RefreshNotices();
 
+        if (!_overlay.IsNeutral) ApplyOverlay();
         if (_config.ApplyOnStartup && !string.IsNullOrEmpty(_config.LastProfile))
         {
             var startupProfile = _config.Profiles.FirstOrDefault(p => p.Name == _config.LastProfile);
             if (startupProfile != null) ApplyProfile(startupProfile, manual: false);
         }
+        UpdateHeader();
+        _ = RefreshSharpnessAsync();
+        _ = CheckForUpdatesAsync(manual: false);    }
 
-        _ = CheckForUpdatesAsync(manual: false);
+    // ================= State exposed to the tray quick panel =================
+
+    internal IReadOnlyList<Profile> Profiles => _config.Profiles;
+    internal string ActiveProfileName => _activeProfileName;
+    internal bool IsLive => _live;
+    internal QuickOverlay Overlay => _overlay;
+    internal PreviewImage PreviewSource => _previewSource;
+    internal void QuickApplyProfile(Profile p) => ApplyProfile(p);
+    internal void QuickReset() => ResetAll();
+    internal void QuickOpen() => ShowFromTray();
+    internal void QuickExit() => Close();
+
+    internal void SetOverlay(double dimPercent, bool eyeCare)
+    {
+        _overlay = new QuickOverlay(Math.Clamp(dimPercent, 0, 80), eyeCare);
+        _config.DimPercent = _overlay.DimPercent;
+        _config.EyeCare = _overlay.EyeCare;
+        _config.Save();
+        ApplyOverlay();
+        SchedulePreview();
     }
 
-    // ---------------- Gamma ----------------
+    // ================= Gamma / effect / sharpness =================
 
     private string SelectedMonitor => (MonitorBox.SelectedItem as MonitorInfo)?.DeviceName ?? "";
 
@@ -109,28 +166,77 @@ public partial class MainWindow : Window
             ? new[] { monitor }
             : _gamma.Monitors.Select(m => m.DeviceName);
 
-    private bool Apply(string monitor, ColorSettings settings)
+    private bool Apply(string monitor, ColorSettings settings, bool sharpness)
     {
-        var ramp = settings.BuildRamp();
+        var ramp = settings.BuildRamp(_overlay);
         bool ok = true;
-        foreach (var device in Targets(monitor))
+        var targets = Targets(monitor).ToList();
+        foreach (var device in targets)
         {
             _applied[device] = new AppliedEntry(settings.Clone(), ramp);
-            ok &= _gamma.SetRamp(device, ramp);
+            if (_live) ok &= _gamma.SetRamp(device, ramp);
         }
+
+        _effectSettings = settings.Clone();
+        if (_live) ApplyEffect();
+
+        if (sharpness && _live && settings.Sharpness >= 0)
+            foreach (var device in targets) _ = Ddc.SetSharpnessAsync(device, settings.Sharpness);
         return ok;
+    }
+
+    private void ApplyEffect()
+    {
+        var matrix = _effectSettings != null ? ColorMath.EffectMatrix(_effectSettings) : ColorMath.Identity;
+        if (!ColorEffect.Apply(matrix)) SetStatus(Loc.T("StatusEffectFailed"));
     }
 
     private void ApplyCurrent()
     {
-        bool ok = Apply(SelectedMonitor, _current);
+        bool ok = Apply(SelectedMonitor, _current, sharpness: false);
         SetStatus(ok ? "" : Loc.T("StatusRejected"));
-        DrawCurve();
+    }
+
+    /// <summary>Rebuilds every applied ramp with the current tray overlay (dim / eye care).</summary>
+    private void ApplyOverlay()
+    {
+        if (_applied.Count == 0)
+        {
+            if (!_overlay.IsNeutral) Apply("", new ColorSettings(), sharpness: false);
+            UpdateHeader();
+            return;
+        }
+        foreach (var (device, entry) in _applied.ToList())
+        {
+            var ramp = entry.Settings.BuildRamp(_overlay);
+            _applied[device] = entry with { Ramp = ramp };
+            if (_live) _gamma.SetRamp(device, ramp);
+        }
+        UpdateHeader();
+    }
+
+    /// <summary>Puts displays back to their startup ramps (or to a plain ramp with the tray overlay).</summary>
+    private void RestoreDevices(IEnumerable<string> devices)
+    {
+        var list = devices.ToList();
+        foreach (var d in list) _applied.Remove(d);
+        if (_overlay.IsNeutral)
+        {
+            if (_live) _gamma.RestoreOriginal(list);
+            return;
+        }
+        var neutral = new ColorSettings();
+        var ramp = neutral.BuildRamp(_overlay);
+        foreach (var d in list)
+        {
+            _applied[d] = new AppliedEntry(neutral.Clone(), ramp);
+            if (_live) _gamma.SetRamp(d, ramp);
+        }
     }
 
     private void Reapply(bool force = false)
     {
-        if (_applied.Count == 0) return;
+        if (_applied.Count == 0 || !_live) return;
 
         string? activeProc = null;
         bool procResolved = false;
@@ -156,33 +262,68 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>Power / "Show on screen": off restores the original screen but remembers the settings.</summary>
+    internal void SetLive(bool on)
+    {
+        _live = on;
+        _suppress = true;
+        LiveSwitch.IsChecked = on;
+        _suppress = false;
+
+        if (on)
+        {
+            Reapply(force: true);
+            ApplyEffect();
+            foreach (var (device, entry) in _applied)
+                if (entry.Settings.Sharpness >= 0) _ = Ddc.SetSharpnessAsync(device, entry.Settings.Sharpness);
+        }
+        else
+        {
+            _gamma.RestoreOriginal();
+            ColorEffect.Reset();
+            _ = Ddc.RestoreAsync();
+        }
+        _reapplyTimer.IsEnabled = _config.Reapply && _live;
+        SchedulePreview();
+        UpdateHeader();
+    }
+
     private void ResetAll(bool manual = true)
     {
         if (manual) _autoTracker.NotifyManualAction(ForegroundProcess.GetActiveProcessName());
+        _overlay = new QuickOverlay(0, false);
+        _config.DimPercent = 0;
+        _config.EyeCare = false;
         _gamma.RestoreOriginal();
         _applied.Clear();
+        _effectSettings = null;
+        ColorEffect.Reset();
+        _ = Ddc.RestoreAsync();
         _current = new ColorSettings();
         _activeProfileName = "";
-        if (manual && _config.LastProfile.Length > 0)
-        {
-            _config.LastProfile = "";
-            _config.Save();
-        }
+        if (manual) _config.LastProfile = "";
+        _config.Save();
         LoadSliders();
         SetStatus(Loc.T("StatusReset"));
-        _tray.Text = "GammaDeck";
-        BuildTrayMenu();
+        UpdateHeader();
+        _ = RefreshSharpnessAsync();
     }
 
+    /// <summary>"Reset all" in the adjustment panel: resets the editor for the selected display(s).</summary>
     private void ResetSelected()
     {
         _autoTracker.NotifyManualAction(ForegroundProcess.GetActiveProcessName());
         var targets = Targets(SelectedMonitor).ToList();
-        _gamma.RestoreOriginal(targets);
-        foreach (var device in targets) _applied.Remove(device);
+        RestoreDevices(targets);
+        _ = Ddc.RestoreAsync(targets);
 
         _current = new ColorSettings();
-        if (_applied.Count == 0)
+        if (_applied.Values.All(e => !e.Settings.NeedsMatrix))
+        {
+            _effectSettings = null;
+            ColorEffect.Reset();
+        }
+        if (_applied.Count == 0 || targets.Count == _gamma.Monitors.Count)
         {
             _activeProfileName = "";
             if (_config.LastProfile.Length > 0)
@@ -190,11 +331,11 @@ public partial class MainWindow : Window
                 _config.LastProfile = "";
                 _config.Save();
             }
-            _tray.Text = "GammaDeck";
-            BuildTrayMenu();
         }
         LoadSliders();
         SetStatus(Loc.T("StatusReset"));
+        UpdateHeader();
+        _ = RefreshSharpnessAsync();
     }
 
     private void ApplyProfile(Profile profile, bool manual = true, string? autoProcessName = null)
@@ -202,7 +343,7 @@ public partial class MainWindow : Window
         if (manual) _autoTracker.NotifyManualAction(ForegroundProcess.GetActiveProcessName());
 
         string monitor = _gamma.Monitors.Any(m => m.DeviceName == profile.Monitor) ? profile.Monitor : "";
-        bool ok = Apply(monitor, profile.Settings);
+        bool ok = Apply(monitor, profile.Settings, sharpness: true);
         _current = profile.Settings.Clone();
         _activeProfileName = profile.Name;
 
@@ -223,136 +364,477 @@ public partial class MainWindow : Window
                 ? string.Format(Loc.T("StatusAutoApplied"), profile.Name, autoProcessName)
                 : string.Format(Loc.T("StatusApplied"), profile.Name);
         SetStatus(status);
-        string tip = "GammaDeck - " + profile.Name;
-        _tray.Text = tip.Length > 63 ? tip[..63] : tip;
-        BuildTrayMenu();
+
+        if (manual && !_live) SetLive(true);
+        UpdateHeader();
     }
 
-    // ---------------- Color controls ----------------
+    private async Task RefreshSharpnessAsync()
+    {
+        string device = Targets(SelectedMonitor).FirstOrDefault() ?? "";
+        var info = device.Length > 0 ? await Ddc.ReadSharpnessAsync(device) : null;
+        if (_closed) return;
+
+        _sharpSlider.IsEnabled = info != null;
+        _sharpNote.SetResourceReference(TextBlock.TextProperty, info != null ? "SharpNote" : "SharpUnsupported");
+        if (_current.Sharpness >= 0) _sharpSlider.Value = _current.Sharpness;
+        else if (info != null) _sharpSlider.Value = Math.Round(info.Current * 100.0 / info.Max);
+    }
+
+    private void PushSharpness()
+    {
+        if (!_live || _current.Sharpness < 0) return;
+        foreach (var device in Targets(SelectedMonitor)) _ = Ddc.SetSharpnessAsync(device, _current.Sharpness);
+    }
+
+    // ================= Adjustment panel =================
+
+    private ParamSlider Bind(string key, double min, double max, double def, double step, Func<double, string> fmt,
+                             Func<ColorSettings, double> get, Action<ColorSettings, double> set, Brush? track = null)
+    {
+        var s = new ParamSlider(key, min, max, def, step, fmt, track);
+        _bindings.Add(new SliderBinding(s, get, set));
+        s.ValueChanged += v =>
+        {
+            set(_current, v);
+            OnEdited();
+        };
+        return s;
+    }
+
+    private Expander Section(string headerKey, string icon, Action reset, params UIElement[] children)
+    {
+        var title = new TextBlock { FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        title.SetResourceReference(TextBlock.TextProperty, headerKey);
+        var glyph = new TextBlock
+        {
+            Text = icon, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 12,
+            Foreground = (Brush)FindResource("Accent"), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center,
+        };
+        var resetButton = new Button
+        {
+            Style = (Style)FindResource("Ghost"), Content = "\uE777",
+            FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 11,
+        };
+        resetButton.SetResourceReference(ToolTipProperty, "ResetSectionTip");
+        resetButton.Click += (_, e) =>
+        {
+            e.Handled = true;
+            reset();
+            LoadSliders();
+            OnEdited();
+        };
+
+        var header = new DockPanel { LastChildFill = true, Width = 290 };
+        DockPanel.SetDock(resetButton, Dock.Right);
+        header.Children.Add(resetButton);
+        header.Children.Add(glyph);
+        header.Children.Add(title);
+
+        var body = new StackPanel { Margin = new Thickness(2, 0, 2, 0) };
+        foreach (var c in children) body.Children.Add(c);
+        return new Expander { Style = (Style)FindResource("Section"), Header = header, Content = body };
+    }
+
+    private TextBlock Note(string key)
+    {
+        var t = new TextBlock
+        {
+            Foreground = (Brush)FindResource("Dim"), FontSize = 11, TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 2, 0, 6),
+        };
+        t.SetResourceReference(TextBlock.TextProperty, key);
+        return t;
+    }
+
+    private static Brush Gradient(params (double Offset, Color Color)[] stops)
+    {
+        var b = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+        foreach (var (o, c) in stops) b.GradientStops.Add(new GradientStop(c, o));
+        b.Freeze();
+        return b;
+    }
+
+    private static Color Rgb(double r, double g, double b) =>
+        Color.FromRgb((byte)(r * 255), (byte)(g * 255), (byte)(b * 255));
+
+    private void BuildAdjustPanel()
+    {
+        var d = new ColorSettings();
+        var light = Section("SectionLight", "\uE706", () =>
+            {
+                _current.Gamma = d.Gamma; _current.Exposure = d.Exposure; _current.Brightness = d.Brightness;
+                _current.Contrast = d.Contrast; _current.BlackPoint = d.BlackPoint; _current.BlackLevel = d.BlackLevel;
+                _current.WhiteLevel = d.WhiteLevel; _current.Shadows = d.Shadows; _current.Highlights = d.Highlights;
+            },
+            Bind("Gamma", 0.3, 3, 1, 0.01, ParamSlider.Fixed2, s => s.Gamma, (s, v) => s.Gamma = v),
+            Bind("Exposure", -100, 100, 0, 1, ParamSlider.Signed, s => s.Exposure, (s, v) => s.Exposure = v),
+            Bind("Brightness", -100, 100, 0, 1, ParamSlider.Signed, s => s.Brightness, (s, v) => s.Brightness = v),
+            Bind("Contrast", -100, 100, 0, 1, ParamSlider.Signed, s => s.Contrast, (s, v) => s.Contrast = v),
+            Bind("BlackPoint", 0, 0.5, 0, 0.01, ParamSlider.Fixed2, s => s.BlackPoint, (s, v) => s.BlackPoint = v),
+            Bind("BlackLevel", 0, 0.5, 0, 0.01, ParamSlider.Fixed2, s => s.BlackLevel, (s, v) => s.BlackLevel = v),
+            Bind("WhiteLevel", 0.5, 1, 1, 0.01, ParamSlider.Fixed2, s => s.WhiteLevel, (s, v) => s.WhiteLevel = v),
+            Bind("Shadows", -100, 100, 0, 1, ParamSlider.Signed, s => s.Shadows, (s, v) => s.Shadows = v),
+            Bind("Highlights", -100, 100, 0, 1, ParamSlider.Signed, s => s.Highlights, (s, v) => s.Highlights = v));
+
+        var (wr, wg, wb) = ColorMath.KelvinToRgb(3000);
+        var (cr, cg, cb) = ColorMath.KelvinToRgb(10000);
+        var tempBrush = Gradient((0, Rgb(wr, wg, wb)), (0.5, Colors.White), (1, Rgb(cr, cg, cb)));
+        var gmBrush = Gradient((0, Color.FromRgb(70, 200, 90)), (0.5, Color.FromRgb(90, 96, 104)), (1, Color.FromRgb(210, 70, 200)));
+        var hueStops = Enumerable.Range(0, 7).Select(i =>
+        {
+            var (r, g, b) = ColorMath.HueToRgb(i * 60);
+            return (i / 6.0, Rgb(r, g, b));
+        }).ToArray();
+
+        var color = Section("SectionColor", "\uE790", () =>
+            {
+                _current.Saturation = d.Saturation; _current.Temperature = d.Temperature; _current.GreenMagenta = d.GreenMagenta;
+                _current.TintHue = d.TintHue; _current.TintStrength = d.TintStrength;
+            },
+            Bind("Saturation", 0, 200, 100, 1, ParamSlider.Percent, s => s.Saturation, (s, v) => s.Saturation = v),
+            Bind("Temperature", 3000, 10000, 6500, 50, ParamSlider.Kelvin, s => s.Temperature, (s, v) => s.Temperature = v, tempBrush),
+            Bind("GreenMagenta", -100, 100, 0, 1, ParamSlider.Signed, s => s.GreenMagenta, (s, v) => s.GreenMagenta = v, gmBrush),
+            Bind("TintColor", 0, 360, 30, 1, ParamSlider.Degrees, s => s.TintHue, (s, v) => s.TintHue = v, Gradient(hueStops)),
+            Bind("TintStrength", 0, 100, 0, 1, ParamSlider.Percent, s => s.TintStrength, (s, v) => s.TintStrength = v),
+            Note("MatrixNote"));
+
+        _sharpSlider = new ParamSlider("SharpAmount", 0, 100, 50, 1, ParamSlider.Percent);
+        _sharpSlider.ValueChanged += v =>
+        {
+            _current.Sharpness = (int)Math.Round(v);
+            _sharpTimer.Stop();
+            _sharpTimer.Start();
+            OnEdited();
+        };
+        _sharpNote = Note("SharpNote");
+        var sharpen = Section("SectionSharpen", "\uE7B3", () =>
+            {
+                _current.Sharpness = -1;
+                _ = Ddc.RestoreAsync(Targets(SelectedMonitor)).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = RefreshSharpnessAsync()));
+            },
+            _sharpSlider, _sharpNote);
+
+        var bw = Section("SectionBlackWhite", "\uE793", () => _current.BlackWhite = 0,
+            Bind("Strength", 0, 100, 0, 1, ParamSlider.Percent, s => s.BlackWhite, (s, v) => s.BlackWhite = v));
+
+        _colorblindBox = new ComboBox { Margin = new Thickness(0, 2, 0, 6) };
+        foreach (var key in new[] { "Protanopia", "Deuteranopia", "Tritanopia" })
+        {
+            var item = new ComboBoxItem();
+            item.SetResourceReference(ContentProperty, key);
+            _colorblindBox.Items.Add(item);
+        }
+        _colorblindBox.SelectionChanged += (_, _) =>
+        {
+            if (_suppress || _colorblindBox.SelectedIndex < 0) return;
+            _current.ColorblindType = (ColorblindType)(_colorblindBox.SelectedIndex + 1);
+            OnEdited();
+        };
+        var typeRow = new DockPanel { Margin = new Thickness(0, 2, 0, 0) };
+        var typeLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+        typeLabel.SetResourceReference(TextBlock.TextProperty, "ColorblindType");
+        typeRow.Children.Add(typeLabel);
+        typeRow.Children.Add(_colorblindBox);
+        var colorblind = Section("SectionColorblind", "\uE7B3", () =>
+            {
+                _current.ColorblindStrength = 0;
+                _current.ColorblindType = ColorblindType.Deuteranopia;
+            },
+            typeRow,
+            Bind("Strength", 0, 100, 0, 1, ParamSlider.Percent, s => s.ColorblindStrength, (s, v) => s.ColorblindStrength = v));
+
+        foreach (var e in new[] { light, color, sharpen, bw, colorblind }) AdjustPanel.Children.Add(e);
+        sharpen.IsExpanded = false;
+        bw.IsExpanded = false;
+        colorblind.IsExpanded = false;
+    }
+
+    private void BuildChannelsPanel()
+    {
+        string[] keys = { "ChannelRed", "ChannelGreen", "ChannelBlue" };
+        for (int c = 0; c < 3; c++)
+        {
+            int ch = c;
+            ChannelsPanel.Children.Add(Section(keys[c], "\uE91F", () =>
+                {
+                    _current[ch].Gamma = 1.0;
+                    _current[ch].Brightness = 0;
+                    _current[ch].Contrast = 0;
+                },
+                Bind("Gamma", 0.3, 3, 1, 0.01, ParamSlider.Fixed2, s => s[ch].Gamma, (s, v) => s[ch].Gamma = v),
+                Bind("Brightness", -100, 100, 0, 1, ParamSlider.Signed, s => s[ch].Brightness, (s, v) => s[ch].Brightness = v),
+                Bind("Contrast", -100, 100, 0, 1, ParamSlider.Signed, s => s[ch].Contrast, (s, v) => s[ch].Contrast = v)));
+        }
+        ChannelsPanel.Children.Add(Note("ChannelsHint"));
+    }
+
+    private static readonly Brush[] CurveBrushes =
+    {
+        new SolidColorBrush(Color.FromRgb(0xFF, 0x7A, 0x1A)),
+        new SolidColorBrush(Color.FromRgb(0xFF, 0x5A, 0x5A)),
+        new SolidColorBrush(Color.FromRgb(0x4F, 0xD2, 0x7A)),
+        new SolidColorBrush(Color.FromRgb(0x4F, 0x8B, 0xFF)),
+    };
+
+    private void BuildCurvesPage()
+    {
+        string[] keys = { "CurveMaster", "R", "G", "B" };
+        for (int i = 0; i < 4; i++)
+        {
+            int index = i;
+            var rb = new RadioButton
+            {
+                Style = (Style)FindResource("Segment"), GroupName = "CurveChannel", IsChecked = i == 0, MinWidth = 44,
+            };
+            if (i == 0) rb.SetResourceReference(ContentProperty, keys[0]);
+            else rb.Content = keys[i];
+            rb.Checked += (_, _) =>
+            {
+                _curveIndex = index;
+                _curveEditor.CurveBrush = CurveBrushes[index];
+                _curveEditor.Points = _current.Curves[index];
+                _current.Curves[index] = _curveEditor.Points;
+            };
+            CurveChannelBar.Children.Add(rb);
+        }
+        _curveEditor.CurveBrush = CurveBrushes[0];
+        _curveEditor.CurveChanged += () =>
+        {
+            _current.Curves[_curveIndex] = _curveEditor.Points;
+            OnEdited();
+        };
+        CurveHost.Children.Add(_curveEditor);
+    }
+
+    private void ResetCurve_Click(object sender, RoutedEventArgs e)
+    {
+        _current.Curves[_curveIndex] = CurveSet.Identity();
+        _curveEditor.Points = _current.Curves[_curveIndex];
+        _current.Curves[_curveIndex] = _curveEditor.Points;
+        OnEdited();
+    }
+
+    private void BuildPresetBar()
+    {
+        foreach (var (key, create) in Presets.All)
+        {
+            var chip = new RadioButton { Style = (Style)FindResource("Chip"), GroupName = "Presets" };
+            chip.SetResourceReference(ContentProperty, key);
+            chip.Checked += (_, _) =>
+            {
+                if (_suppress) return;
+                int sharp = _current.Sharpness;
+                _current = create();
+                _current.Sharpness = sharp;
+                LoadSliders();
+                OnEdited(keepPreset: true);
+            };
+            PresetBar.Children.Add(chip);
+        }
+    }
+
+    private void Tab_Checked(object sender, RoutedEventArgs e)
+    {
+        if (AdjustPage == null) return;
+        AdjustPage.Visibility = sender == TabAdjust ? Visibility.Visible : Visibility.Collapsed;
+        CurvesPage.Visibility = sender == TabCurves ? Visibility.Visible : Visibility.Collapsed;
+        ChannelsPage.Visibility = sender == TabChannels ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private void LoadSliders()
     {
-        var ch = _current[_channel < 0 ? 0 : _channel];
+        bool old = _suppress;
         _suppress = true;
-        GammaSlider.Value = ch.Gamma;
-        BrightnessSlider.Value = ch.Brightness;
-        ContrastSlider.Value = ch.Contrast;
-        UpdateValueBoxes();
-        _suppress = false;
-        DrawCurve();
+        foreach (var b in _bindings) b.Slider.Value = b.Get(_current);
+        _colorblindBox.SelectedIndex = (int)_current.ColorblindType - 1;
+        if (_current.Sharpness >= 0) _sharpSlider.Value = _current.Sharpness;
+        _curveEditor.Points = _current.Curves[_curveIndex];
+        _current.Curves[_curveIndex] = _curveEditor.Points;
+        _suppress = old;
+        SchedulePreview();
     }
 
-    private void UpdateValueBoxes()
-    {
-        if (!GammaBox.IsKeyboardFocused)
-            GammaBox.Text = GammaSlider.Value.ToString("0.00", CultureInfo.InvariantCulture);
-        if (!BrightnessBox.IsKeyboardFocused)
-            BrightnessBox.Text = BrightnessSlider.Value.ToString("+0;-0;0", CultureInfo.InvariantCulture);
-        if (!ContrastBox.IsKeyboardFocused)
-            ContrastBox.Text = ContrastSlider.Value.ToString("+0;-0;0", CultureInfo.InvariantCulture);
-    }
-
-    private void Slider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    /// <summary>Called after any user edit in the adjustment panel.</summary>
+    private void OnEdited(bool keepPreset = false)
     {
         if (_suppress) return;
         _autoTracker.NotifyManualAction(ForegroundProcess.GetActiveProcessName());
         if (!string.IsNullOrEmpty(_activeProfileName))
         {
             _activeProfileName = "";
-            BuildTrayMenu();
+            UpdateHeader();
         }
+        if (!keepPreset)
+            foreach (RadioButton chip in PresetBar.Children) chip.IsChecked = false;
 
-        int[] channels = _channel < 0 ? new[] { 0, 1, 2 } : new[] { _channel };
-        foreach (int c in channels)
-        {
-            var ch = _current[c];
-            if (sender == GammaSlider) ch.Gamma = Math.Round(e.NewValue, 2);
-            else if (sender == BrightnessSlider) ch.Brightness = Math.Round(e.NewValue);
-            else ch.Contrast = Math.Round(e.NewValue);
-        }
-        UpdateValueBoxes();
         ApplyCurrent();
+        SchedulePreview();
     }
 
-    private void ValueBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    // ================= Preview =================
+
+    private void LoadPreviewSource()
     {
-        if (e.Key == Key.Enter)
+        PreviewImage? img = null;
+        if (!string.IsNullOrEmpty(_config.PreviewImage) && File.Exists(_config.PreviewImage))
+            img = PreviewImage.Load(_config.PreviewImage);
+        _previewSource = img ?? PreviewImage.TestPattern();
+        _originalBmp = _previewSource.ToBitmap();
+        _adjustedBmp = new WriteableBitmap(_previewSource.Width, _previewSource.Height, 96, 96, PixelFormats.Bgra32, null);
+        OriginalImage.Source = _originalBmp;
+        RenderPreview();
+        _quick.Refresh();
+    }
+
+    private void SchedulePreview()
+    {
+        _previewTimer.Stop();
+        _previewTimer.Start();
+        _quick?.Refresh();
+    }
+
+    private void RenderPreview()
+    {
+        if (_previewSource == null) return;
+        if (_live)
         {
-            CommitValueBox((TextBox)sender);
-            Keyboard.ClearFocus();
-            e.Handled = true;
+            // The screen itself shows the result; rendering it again here would apply it twice.
+            AdjustedImage.Source = _originalBmp;
         }
-        else if (e.Key == Key.Escape)
+        else
         {
-            Keyboard.ClearFocus();
-            UpdateValueBoxes();
-            e.Handled = true;
+            _previewSource.RenderInto(_adjustedBmp, _current, _overlay);
+            AdjustedImage.Source = _adjustedBmp;
         }
+        UpdatePreviewMode();
     }
 
-    private void ValueBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) =>
-        CommitValueBox((TextBox)sender);
-
-    private void CommitValueBox(TextBox box)
+    private void UpdatePreviewMode()
     {
-        Slider slider = box == GammaBox ? GammaSlider : box == BrightnessBox ? BrightnessSlider : ContrastSlider;
-        string normalized = box.Text.Trim().Replace(',', '.');
-        if (double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out double val))
+        var split = _live ? Visibility.Collapsed : Visibility.Visible;
+        OriginalImage.Visibility = split;
+        SplitCanvas.Visibility = split;
+        OriginalTag.Visibility = split;
+        AdjustedTagText.SetResourceReference(TextBlock.TextProperty, _live ? "LiveOnScreen" : "Adjusted");
+        UpdateSplit();
+    }
+
+    private Rect ImageRect()
+    {
+        double w = PreviewHost.ActualWidth, h = PreviewHost.ActualHeight;
+        if (_previewSource == null || w <= 0 || h <= 0) return Rect.Empty;
+        double scale = Math.Min(w / _previewSource.Width, h / _previewSource.Height);
+        double iw = _previewSource.Width * scale, ih = _previewSource.Height * scale;
+        return new Rect((w - iw) / 2, (h - ih) / 2, iw, ih);
+    }
+
+    private void UpdateSplit()
+    {
+        var r = ImageRect();
+        if (r.IsEmpty) return;
+        double x = r.Left + _splitRatio * r.Width;
+        OriginalImage.Clip = new RectangleGeometry(new Rect(0, 0, x, PreviewHost.ActualHeight));
+        Canvas.SetLeft(SplitLine, x - 1);
+        Canvas.SetTop(SplitLine, r.Top);
+        SplitLine.Height = r.Height;
+        Canvas.SetLeft(SplitKnob, x - SplitKnob.Width / 2);
+        Canvas.SetTop(SplitKnob, r.Top + r.Height / 2 - SplitKnob.Height / 2);
+        OriginalTag.Margin = new Thickness(r.Left + 10, r.Top + 10, 0, 0);
+        AdjustedTag.Margin = new Thickness(0, r.Top + 10, PreviewHost.ActualWidth - r.Right + 10, 0);
+    }
+
+    private void SetSplitFromMouse(MouseEventArgs e)
+    {
+        var r = ImageRect();
+        if (r.IsEmpty) return;
+        _splitRatio = Math.Clamp((e.GetPosition(PreviewHost).X - r.Left) / r.Width, 0, 1);
+        UpdateSplit();
+    }
+
+    private void PreviewHost_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateSplit();
+
+    private void PreviewHost_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_live) return;
+        _draggingSplit = true;
+        PreviewHost.CaptureMouse();
+        SetSplitFromMouse(e);
+    }
+
+    private void PreviewHost_MouseMove(object sender, MouseEventArgs e)
+    {
+        PreviewHost.Cursor = _live ? null : Cursors.SizeWE;
+        if (_draggingSplit) SetSplitFromMouse(e);
+    }
+
+    private void PreviewHost_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        _draggingSplit = false;
+        PreviewHost.ReleaseMouseCapture();
+    }
+
+    private async void Capture_Click(object sender, RoutedEventArgs e)
+    {
+        string device = Targets(SelectedMonitor).FirstOrDefault() ?? "";
+        Hide();
+        _quick.Hide();
+        bool effect = ColorEffect.IsActive;
+        if (effect) ColorEffect.Reset();
+        await Task.Delay(350);
+        PreviewImage? shot = null;
+        try { shot = PreviewImage.CaptureScreen(device); }
+        catch (Exception) { /* capture can fail on secure desktops */ }
+        if (effect && _live) ApplyEffect();
+        ShowFromTray();
+
+        if (shot == null) return;
+        string path = Path.Combine(AppConfig.Dir, "preview.png");
+        try
         {
-            val = Math.Clamp(val, slider.Minimum, slider.Maximum);
-            slider.Value = box == GammaBox ? Math.Round(val, 2) : Math.Round(val);
+            Directory.CreateDirectory(AppConfig.Dir);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(shot.ToBitmap()));
+            using var fs = File.Create(path);
+            encoder.Save(fs);
+            _config.PreviewImage = path;
+            _config.Save();
         }
-        UpdateValueBoxes();
+        catch (Exception) { /* preview still works for this session */ }
+        _previewSource = shot;
+        _originalBmp = shot.ToBitmap();
+        _adjustedBmp = new WriteableBitmap(shot.Width, shot.Height, 96, 96, PixelFormats.Bgra32, null);
+        OriginalImage.Source = _originalBmp;
+        if (_live) SetStatus(Loc.T("CaptureHint"));
+        RenderPreview();
+        _quick.Refresh();
     }
 
-    private void Channel_Checked(object sender, RoutedEventArgs e)
+    private void LoadImage_Click(object sender, RoutedEventArgs e)
     {
-        _channel = int.Parse((string)((RadioButton)sender).Tag);
-        if (!_suppress) LoadSliders();
+        var dlg = new OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.webp|All files|*.*", CheckFileExists = true };
+        if (dlg.ShowDialog(this) != true) return;
+        _config.PreviewImage = dlg.FileName;
+        _config.Save();
+        LoadPreviewSource();
     }
 
-    private void MonitorBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void TestPattern_Click(object sender, RoutedEventArgs e)
     {
-        if (_suppress) return;
-        string first = Targets(SelectedMonitor).FirstOrDefault() ?? "";
-        _current = _applied.TryGetValue(first, out var entry) ? entry.Settings.Clone() : new ColorSettings();
-        LoadSliders();
+        _config.PreviewImage = "";
+        _config.Save();
+        LoadPreviewSource();
     }
 
-    private void Reset_Click(object sender, RoutedEventArgs e) => ResetSelected();
-
-    private void CurveCanvas_SizeChanged(object sender, SizeChangedEventArgs e) => DrawCurve();
-
-    private void DrawCurve()
+    private void LiveSwitch_Changed(object sender, RoutedEventArgs e)
     {
-        double w = CurveCanvas.ActualWidth, h = CurveCanvas.ActualHeight;
-        if (w <= 0 || h <= 0) return;
-
-        IdentityLine.X1 = 0; IdentityLine.Y1 = h; IdentityLine.X2 = w; IdentityLine.Y2 = 0;
-
-        bool uniform = _current.Red.SameAs(_current.Green) && _current.Red.SameAs(_current.Blue);
-        var lines = new[] { CurveR, CurveG, CurveB };
-        for (int c = 0; c < 3; c++)
-        {
-            lines[c].Visibility = uniform ? Visibility.Collapsed : Visibility.Visible;
-            lines[c].Points = CurvePoints(_current[c], w, h);
-        }
-        CurveAll.Visibility = uniform ? Visibility.Visible : Visibility.Collapsed;
-        CurveAll.Points = CurvePoints(_current.Red, w, h);
+        if (_suppress || _gamma == null || (LiveSwitch.IsChecked == true) == _live) return;
+        SetLive(LiveSwitch.IsChecked == true);
     }
 
-    private static PointCollection CurvePoints(ChannelSettings ch, double w, double h)
-    {
-        var pts = new PointCollection(65);
-        for (int i = 0; i <= 64; i++)
-        {
-            double x = i / 64.0;
-            pts.Add(new Point(x * w, h - ch.Map(x) * h));
-        }
-        return pts;
-    }
+    private void PowerButton_Click(object sender, RoutedEventArgs e) => SetLive(PowerButton.IsChecked == true);
 
-    // ---------------- Profiles ----------------
+    // ================= Profiles =================
 
     private Profile? SelectedProfile => ProfileBox.SelectedItem as Profile;
 
@@ -394,6 +876,7 @@ public partial class MainWindow : Window
         BuildTrayMenu();
         RegisterHotkeys();
         UpdateAutoTimerState();
+        _quick.Refresh();
     }
 
     private void ProfileBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -416,6 +899,7 @@ public partial class MainWindow : Window
         p.ProcessName = ProcessBox.Text.Trim();
         p.Settings = _current.Clone();
         ProfilesChanged(ProfileBox.SelectedIndex);
+        SetStatus(string.Format(Loc.T("StatusSaved"), p.Name));
     }
 
     private void NewProfile_Click(object sender, RoutedEventArgs e)
@@ -455,7 +939,7 @@ public partial class MainWindow : Window
         ProcessBox.Text = string.IsNullOrEmpty(existing) ? exe : $"{existing}, {exe}";
     }
 
-    // ---------------- Hotkeys ----------------
+    // ================= Hotkeys =================
 
     private void RegisterHotkeys()
     {
@@ -506,6 +990,7 @@ public partial class MainWindow : Window
         _config.Save();
         BuildTrayMenu();
         RegisterHotkeys();
+        _quick.Refresh();
     }
 
     private void HotkeyBox_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -527,12 +1012,12 @@ public partial class MainWindow : Window
         box.Text = Hotkey.Format(Keyboard.Modifiers, key);
     }
 
-    // ---------------- Options / auto-profile / display hotplug ----------------
+    // ================= Options / auto-profile / display hotplug =================
 
     private void ReapplyCheck_Click(object sender, RoutedEventArgs e)
     {
         _config.Reapply = ReapplyCheck.IsChecked == true;
-        _reapplyTimer.IsEnabled = _config.Reapply;
+        _reapplyTimer.IsEnabled = _config.Reapply && _live;
         _config.Save();
     }
 
@@ -598,15 +1083,22 @@ public partial class MainWindow : Window
             .Select(m => m.DeviceName)
             .Where(d => !_preAutoApplied.ContainsKey(d))
             .ToList();
-        if (toRestore.Count > 0) _gamma.RestoreOriginal(toRestore);
-
         _applied.Clear();
+        if (toRestore.Count > 0) RestoreDevices(toRestore);
+
+        _ = Ddc.RestoreAsync();
         foreach (var (device, settings) in _preAutoApplied)
         {
-            var ramp = settings.BuildRamp();
+            var ramp = settings.BuildRamp(_overlay);
             _applied[device] = new AppliedEntry(settings.Clone(), ramp);
-            _gamma.SetRamp(device, ramp);
+            if (_live)
+            {
+                _gamma.SetRamp(device, ramp);
+                if (settings.Sharpness >= 0) _ = Ddc.SetSharpnessAsync(device, settings.Sharpness);
+            }
         }
+        _effectSettings = _preAutoApplied.Values.FirstOrDefault()?.Clone();
+        if (_live) ApplyEffect();
 
         _current = _preAutoCurrent.Clone();
         _activeProfileName = _preAutoProfileName;
@@ -617,9 +1109,7 @@ public partial class MainWindow : Window
         LoadSliders();
 
         SetStatus(Loc.T("StatusAutoRestored"));
-        string tip = string.IsNullOrEmpty(_activeProfileName) ? "GammaDeck" : "GammaDeck - " + _activeProfileName;
-        _tray.Text = tip.Length > 63 ? tip[..63] : tip;
-        BuildTrayMenu();
+        UpdateHeader();
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e) =>
@@ -643,6 +1133,18 @@ public partial class MainWindow : Window
         Reapply(force: true);
         RefreshNotices();
     }
+
+    private void MonitorBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppress) return;
+        string first = Targets(SelectedMonitor).FirstOrDefault() ?? "";
+        _current = _applied.TryGetValue(first, out var entry) ? entry.Settings.Clone() : new ColorSettings();
+        LoadSliders();
+        UpdateHeader();
+        _ = RefreshSharpnessAsync();
+    }
+
+    private void Reset_Click(object sender, RoutedEventArgs e) => ResetSelected();
 
     private void Unlock_Click(object sender, RoutedEventArgs e)
     {
@@ -715,7 +1217,22 @@ public partial class MainWindow : Window
         StatusText.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    // ---------------- Window / tray ----------------
+    /// <summary>Refreshes the title-bar power/profile pill, tray tooltip, tray menu and quick panel.</summary>
+    private void UpdateHeader()
+    {
+        PowerButton.IsChecked = _live;
+        ActiveProfileText.Text = string.IsNullOrEmpty(_activeProfileName) ? Loc.T("ManualSettings") : _activeProfileName;
+        string target = (MonitorBox.SelectedItem as MonitorInfo)?.Label ?? "";
+        ActiveStateText.Text = _live ? target : Loc.T("StateOff");
+        EditStateText.Text = string.Format(Loc.T("EditingTarget"), target);
+
+        string tip = "GammaDeck" + (string.IsNullOrEmpty(_activeProfileName) ? "" : " - " + _activeProfileName) + (_live ? "" : " (off)");
+        _tray.Text = tip.Length > 63 ? tip[..63] : tip;
+        BuildTrayMenu();
+        _quick?.Refresh();
+    }
+
+    // ================= Window / tray =================
 
     private void BuildTrayMenu()
     {
@@ -748,6 +1265,7 @@ public partial class MainWindow : Window
 
     private void ShowFromTray()
     {
+        _quick.Hide();
         Show();
         WindowState = WindowState.Normal;
         Activate();
@@ -759,14 +1277,19 @@ public partial class MainWindow : Window
         _config.Save();
         Loc.Apply(_config.Language);
         FillMonitors(MonitorBox.SelectedIndex);
-        BuildTrayMenu();
         SetStatus("");
         RefreshNotices();
+        UpdateHeader();
+        _ = RefreshSharpnessAsync();
     }
 
     private void Window_Activated(object sender, EventArgs e) => RefreshNotices();
 
-    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => DragMove();
+    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2) WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        else DragMove();
+    }
 
     private void Minimize_Click(object sender, RoutedEventArgs e) => Hide();
 
@@ -784,7 +1307,10 @@ public partial class MainWindow : Window
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _reapplyTimer.Stop();
         _autoTimer.Stop();
+        _previewTimer.Stop();
+        _sharpTimer.Stop();
         UnregisterHotkeys();
+        _quick.CloseForGood();
         _tray.Visible = false;
         _tray.Dispose();
         base.OnClosed(e);

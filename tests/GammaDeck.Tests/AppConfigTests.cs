@@ -51,7 +51,36 @@ public sealed class AppConfigTests : IDisposable
         Assert.Equal("Ctrl+Shift+0", loaded.ResetHotkey);
         Assert.Single(loaded.Profiles);
         Assert.Equal("EscapeFromTarkov.exe", loaded.Profiles[0].ProcessName);
-        Assert.Equal(1.75, loaded.Profiles[0].Settings.Red.Gamma);
+        // v1.x uniform channel values are migrated into the global sliders on load.
+        Assert.Equal(1.75, loaded.Profiles[0].Settings.Gamma);
+        Assert.Equal(10, loaded.Profiles[0].Settings.Brightness);
+        Assert.True(loaded.Profiles[0].Settings.Red.IsNeutral);
+    }
+
+    [Fact]
+    public void SaveAndLoad_RoundTripsNewColorSettings()
+    {
+        Directory.CreateDirectory(_tempDir);
+        string path = Path.Combine(_tempDir, "config.json");
+        var s = new ColorSettings
+        {
+            Shadows = 40, Temperature = 5000, Saturation = 130, ColorblindType = ColorblindType.Tritanopia,
+            ColorblindStrength = 60, Sharpness = 70,
+        };
+        s.Curves.Master.Insert(1, new CurvePoint(0.25, 0.4));
+        s.Red.Gamma = 1.2;
+        var cfg = new AppConfig { DimPercent = 30, EyeCare = true, Profiles = { new Profile { Name = "X", Settings = s } } };
+
+        cfg.Save(path);
+        var loaded = AppConfig.Load(path).Profiles[0].Settings;
+
+        Assert.Equal(40, loaded.Shadows);
+        Assert.Equal(5000, loaded.Temperature);
+        Assert.Equal(ColorblindType.Tritanopia, loaded.ColorblindType);
+        Assert.Equal(70, loaded.Sharpness);
+        Assert.Equal(3, loaded.Curves.Master.Count);
+        Assert.Equal(1.2, loaded.Red.Gamma);
+        Assert.Equal(30, AppConfig.Load(path).DimPercent);
     }
 
     [Fact]
