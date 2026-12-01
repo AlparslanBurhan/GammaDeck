@@ -15,16 +15,27 @@ public sealed class GammaService
     private readonly Dictionary<string, ushort[]> _original = new();
     private bool _closed;
 
-    public IReadOnlyList<MonitorInfo> Monitors { get; }
+    public IReadOnlyList<MonitorInfo> Monitors { get; private set; } = Array.Empty<MonitorInfo>();
 
     public GammaService()
     {
-        Monitors = EnumerateMonitors();
-        foreach (var m in Monitors)
+        RefreshMonitors();
+    }
+
+    /// <summary>
+    /// Re-enumerates attached displays and captures the startup ramp of any newly connected monitor.
+    /// Existing original ramps are preserved so already-modified displays keep their true baseline.
+    /// </summary>
+    public void RefreshMonitors()
+    {
+        var list = EnumerateMonitors();
+        foreach (var m in list)
         {
+            if (_original.ContainsKey(m.DeviceName)) continue;
             var ramp = GetRamp(m.DeviceName);
             if (ramp != null) _original[m.DeviceName] = ramp;
         }
+        Monitors = list;
     }
 
     public bool SetRamp(string device, ushort[] ramp) => !_closed && Write(device, ramp);
@@ -33,6 +44,15 @@ public sealed class GammaService
     public void RestoreOriginal()
     {
         foreach (var (device, ramp) in _original) Write(device, ramp);
+    }
+
+    /// <summary>Restores the ramps captured at startup for the specified displays.</summary>
+    public void RestoreOriginal(IEnumerable<string> devices)
+    {
+        foreach (var device in devices)
+        {
+            if (_original.TryGetValue(device, out var ramp)) Write(device, ramp);
+        }
     }
 
     /// <summary>Restores the original ramps and blocks any further changes (used on exit/crash).</summary>

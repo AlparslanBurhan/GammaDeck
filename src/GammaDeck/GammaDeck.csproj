@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <Resource Include="app.ico" />
+    <InternalsVisibleTo Include="GammaDeck.Tests" />
   </ItemGroup>
 
 </Project>

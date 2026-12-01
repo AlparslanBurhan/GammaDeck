@@ -22,12 +22,17 @@
     <sys:String x:Key="Delete">Delete</sys:String>
     <sys:String x:Key="Name">Name</sys:String>
     <sys:String x:Key="Hotkey">Hotkey</sys:String>
+    <sys:String x:Key="Process">App / Game</sys:String>
+    <sys:String x:Key="ProcessTip">Executable name(s), e.g. EscapeFromTarkov.exe (comma-separated).</sys:String>
+    <sys:String x:Key="BrowseTip">Select an executable (.exe)</sys:String>
     <sys:String x:Key="HotkeyTip">Click, then press a key combination. Backspace clears it.</sys:String>
-    <sys:String x:Key="SaveTip">Store the current colors and display in the selected profile</sys:String>
+    <sys:String x:Key="SaveTip">Store the current colors, display and app rule in the selected profile</sys:String>
     <sys:String x:Key="NewProfile">Profile</sys:String>
 
     <sys:String x:Key="Options">OPTIONS</sys:String>
     <sys:String x:Key="Reapply">Re-apply every 2.5 s (some fullscreen games reset it)</sys:String>
+    <sys:String x:Key="AutoProfile">Auto-switch profile when matching app is focused</sys:String>
+    <sys:String x:Key="ApplyOnStartup">Apply last active profile on startup</sys:String>
     <sys:String x:Key="StartWithWindows">Start with Windows (in tray)</sys:String>
     <sys:String x:Key="ResetHotkey">Reset hotkey</sys:String>
 
@@ -38,6 +43,8 @@
     <sys:String x:Key="HdrNotice">HDR is on ({0}). Gamma ramps have no effect in HDR mode; turn HDR off in Windows display settings.</sys:String>
 
     <sys:String x:Key="StatusApplied">Profile applied: {0}</sys:String>
+    <sys:String x:Key="StatusAutoApplied">Auto-applied ({1}): {0}</sys:String>
+    <sys:String x:Key="StatusAutoRestored">App unfocused — previous colors restored.</sys:String>
     <sys:String x:Key="StatusRejected">Windows rejected this ramp. Use milder values or unlock the full range.</sys:String>
     <sys:String x:Key="StatusHotkeyFailed">Hotkey not registered (in use or invalid): {0}</sys:String>
     <sys:String x:Key="StatusReset">Original screen colors restored.</sys:String>

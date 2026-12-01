@@ -22,12 +22,17 @@
     <sys:String x:Key="Delete">Sil</sys:String>
     <sys:String x:Key="Name">Ad</sys:String>
     <sys:String x:Key="Hotkey">Kısayol</sys:String>
+    <sys:String x:Key="Process">Uygulama / Oyun</sys:String>
+    <sys:String x:Key="ProcessTip">Uygulama dosya ad(lar)ı, örn. EscapeFromTarkov.exe (virgülle ayırın).</sys:String>
+    <sys:String x:Key="BrowseTip">Uygulama (.exe) seç</sys:String>
     <sys:String x:Key="HotkeyTip">Tıklayın, sonra tuş kombinasyonuna basın. Backspace temizler.</sys:String>
-    <sys:String x:Key="SaveTip">Mevcut renkleri ve ekranı seçili profile kaydet</sys:String>
+    <sys:String x:Key="SaveTip">Mevcut renkleri, ekranı ve uygulama kuralını seçili profile kaydet</sys:String>
     <sys:String x:Key="NewProfile">Profil</sys:String>
 
     <sys:String x:Key="Options">SEÇENEKLER</sys:String>
     <sys:String x:Key="Reapply">2,5 sn'de bir yeniden uygula (bazı tam ekran oyunlar sıfırlar)</sys:String>
+    <sys:String x:Key="AutoProfile">Eşleşen uygulama odaklandığında profili otomatik değiştir</sys:String>
+    <sys:String x:Key="ApplyOnStartup">Açılışta son aktif profili uygula</sys:String>
     <sys:String x:Key="StartWithWindows">Windows ile başlat (tepside)</sys:String>
     <sys:String x:Key="ResetHotkey">Sıfırlama kısayolu</sys:String>
 
@@ -38,6 +43,8 @@
     <sys:String x:Key="HdrNotice">HDR açık ({0}). HDR modunda gama eğrisi etkisizdir; Windows ekran ayarlarından HDR'yi kapatın.</sys:String>
 
     <sys:String x:Key="StatusApplied">Profil uygulandı: {0}</sys:String>
+    <sys:String x:Key="StatusAutoApplied">Otomatik uygulandı ({1}): {0}</sys:String>
+    <sys:String x:Key="StatusAutoRestored">Uygulamadan çıkıldı — önceki renkler geri yüklendi.</sys:String>
     <sys:String x:Key="StatusRejected">Windows bu eğriyi reddetti. Daha hafif değerler kullanın veya tam aralığı açın.</sys:String>
     <sys:String x:Key="StatusHotkeyFailed">Kısayol kaydedilemedi (kullanımda veya geçersiz): {0}</sys:String>
     <sys:String x:Key="StatusReset">Orijinal ekran renkleri geri yüklendi.</sys:String>

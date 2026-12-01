@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -7,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
 namespace GammaDeck;
@@ -22,13 +25,22 @@ public partial class MainWindow : Window
     private readonly IntPtr _hwnd;
     private readonly Forms.NotifyIcon _tray;
     private readonly DispatcherTimer _reapplyTimer = new() { Interval = TimeSpan.FromSeconds(2.5) };
+    private readonly DispatcherTimer _autoTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly Dictionary<int, Action> _hotkeys = new();
+    private readonly AutoProfileTracker _autoTracker = new();
 
     /// <summary>Settings currently applied per display (device name). Re-applied by the timer.</summary>
     private readonly Dictionary<string, ColorSettings> _applied = new();
 
+    /// <summary>Snapshot of manual state before auto-profile activated, restored when leaving the app.</summary>
+    private readonly Dictionary<string, ColorSettings> _preAutoApplied = new();
+    private ColorSettings _preAutoCurrent = new();
+    private string _preAutoProfileName = "";
+    private string _preAutoMonitor = "";
+
     /// <summary>What the sliders edit; applied to the display(s) selected in MonitorBox.</summary>
     private ColorSettings _current = new();
+    private string _activeProfileName = "";
     private int _channel = -1; // -1 = all channels, 0/1/2 = R/G/B
     private bool _suppress = true; // ignore control events while filling controls from code
     private bool _rangeJustSet;
@@ -52,19 +64,30 @@ public partial class MainWindow : Window
         _tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) ShowFromTray(); };
 
         _reapplyTimer.Tick += (_, _) => Reapply();
+        _autoTimer.Tick += (_, _) => CheckForegroundApp();
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
         FillMonitors(0);
         FillProfiles(0);
         ReapplyCheck.IsChecked = _config.Reapply;
+        AutoProfileCheck.IsChecked = _config.AutoProfile;
+        StartupProfileCheck.IsChecked = _config.ApplyOnStartup;
         StartupCheck.IsChecked = AutoStart.IsEnabled();
         ResetHotkeyBox.Text = _config.ResetHotkey;
         _suppress = false;
 
         LoadSliders();
         _reapplyTimer.IsEnabled = _config.Reapply;
+        UpdateAutoTimerState();
         BuildTrayMenu();
         RegisterHotkeys();
         RefreshNotices();
+
+        if (_config.ApplyOnStartup && !string.IsNullOrEmpty(_config.LastProfile))
+        {
+            var startupProfile = _config.Profiles.FirstOrDefault(p => p.Name == _config.LastProfile);
+            if (startupProfile != null) ApplyProfile(startupProfile, manual: false);
+        }
     }
 
     // ---------------- Gamma ----------------
@@ -100,30 +123,76 @@ public partial class MainWindow : Window
         foreach (var (device, settings) in _applied) _gamma.SetRamp(device, settings.BuildRamp());
     }
 
-    private void ResetAll()
+    private void ResetAll(bool manual = true)
     {
+        if (manual) _autoTracker.NotifyManualAction(ForegroundProcess.GetActiveProcessName());
         _gamma.RestoreOriginal();
         _applied.Clear();
         _current = new ColorSettings();
+        _activeProfileName = "";
+        if (manual && _config.LastProfile.Length > 0)
+        {
+            _config.LastProfile = "";
+            _config.Save();
+        }
         LoadSliders();
         SetStatus(Loc.T("StatusReset"));
         _tray.Text = "GammaDeck";
+        BuildTrayMenu();
     }
 
-    private void ApplyProfile(Profile profile)
+    private void ResetSelected()
     {
+        _autoTracker.NotifyManualAction(ForegroundProcess.GetActiveProcessName());
+        var targets = Targets(SelectedMonitor).ToList();
+        _gamma.RestoreOriginal(targets);
+        foreach (var device in targets) _applied.Remove(device);
+
+        _current = new ColorSettings();
+        if (_applied.Count == 0)
+        {
+            _activeProfileName = "";
+            if (_config.LastProfile.Length > 0)
+            {
+                _config.LastProfile = "";
+                _config.Save();
+            }
+            _tray.Text = "GammaDeck";
+            BuildTrayMenu();
+        }
+        LoadSliders();
+        SetStatus(Loc.T("StatusReset"));
+    }
+
+    private void ApplyProfile(Profile profile, bool manual = true, string? autoProcessName = null)
+    {
+        if (manual) _autoTracker.NotifyManualAction(ForegroundProcess.GetActiveProcessName());
+
         string monitor = _gamma.Monitors.Any(m => m.DeviceName == profile.Monitor) ? profile.Monitor : "";
         bool ok = Apply(monitor, profile.Settings);
         _current = profile.Settings.Clone();
+        _activeProfileName = profile.Name;
+
+        if (manual && _config.LastProfile != profile.Name)
+        {
+            _config.LastProfile = profile.Name;
+            _config.Save();
+        }
 
         _suppress = true;
         MonitorBox.SelectedItem = MonitorBox.Items.Cast<MonitorInfo>().First(m => m.DeviceName == monitor);
         _suppress = false;
         LoadSliders();
 
-        SetStatus(ok ? string.Format(Loc.T("StatusApplied"), profile.Name) : Loc.T("StatusRejected"));
+        string status = !ok
+            ? Loc.T("StatusRejected")
+            : autoProcessName != null
+                ? string.Format(Loc.T("StatusAutoApplied"), profile.Name, autoProcessName)
+                : string.Format(Loc.T("StatusApplied"), profile.Name);
+        SetStatus(status);
         string tip = "GammaDeck - " + profile.Name;
         _tray.Text = tip.Length > 63 ? tip[..63] : tip;
+        BuildTrayMenu();
     }
 
     // ---------------- Color controls ----------------
@@ -135,13 +204,31 @@ public partial class MainWindow : Window
         GammaSlider.Value = ch.Gamma;
         BrightnessSlider.Value = ch.Brightness;
         ContrastSlider.Value = ch.Contrast;
+        UpdateValueBoxes();
         _suppress = false;
         DrawCurve();
+    }
+
+    private void UpdateValueBoxes()
+    {
+        if (!GammaBox.IsKeyboardFocused)
+            GammaBox.Text = GammaSlider.Value.ToString("0.00", CultureInfo.InvariantCulture);
+        if (!BrightnessBox.IsKeyboardFocused)
+            BrightnessBox.Text = BrightnessSlider.Value.ToString("+0;-0;0", CultureInfo.InvariantCulture);
+        if (!ContrastBox.IsKeyboardFocused)
+            ContrastBox.Text = ContrastSlider.Value.ToString("+0;-0;0", CultureInfo.InvariantCulture);
     }
 
     private void Slider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_suppress) return;
+        _autoTracker.NotifyManualAction(ForegroundProcess.GetActiveProcessName());
+        if (!string.IsNullOrEmpty(_activeProfileName))
+        {
+            _activeProfileName = "";
+            BuildTrayMenu();
+        }
+
         int[] channels = _channel < 0 ? new[] { 0, 1, 2 } : new[] { _channel };
         foreach (int c in channels)
         {
@@ -150,7 +237,39 @@ public partial class MainWindow : Window
             else if (sender == BrightnessSlider) ch.Brightness = Math.Round(e.NewValue);
             else ch.Contrast = Math.Round(e.NewValue);
         }
+        UpdateValueBoxes();
         ApplyCurrent();
+    }
+
+    private void ValueBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            CommitValueBox((TextBox)sender);
+            Keyboard.ClearFocus();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            Keyboard.ClearFocus();
+            UpdateValueBoxes();
+            e.Handled = true;
+        }
+    }
+
+    private void ValueBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) =>
+        CommitValueBox((TextBox)sender);
+
+    private void CommitValueBox(TextBox box)
+    {
+        Slider slider = box == GammaBox ? GammaSlider : box == BrightnessBox ? BrightnessSlider : ContrastSlider;
+        string normalized = box.Text.Trim().Replace(',', '.');
+        if (double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out double val))
+        {
+            val = Math.Clamp(val, slider.Minimum, slider.Maximum);
+            slider.Value = box == GammaBox ? Math.Round(val, 2) : Math.Round(val);
+        }
+        UpdateValueBoxes();
     }
 
     private void Channel_Checked(object sender, RoutedEventArgs e)
@@ -167,7 +286,7 @@ public partial class MainWindow : Window
         LoadSliders();
     }
 
-    private void Reset_Click(object sender, RoutedEventArgs e) => ResetAll();
+    private void Reset_Click(object sender, RoutedEventArgs e) => ResetSelected();
 
     private void CurveCanvas_SizeChanged(object sender, SizeChangedEventArgs e) => DrawCurve();
 
@@ -230,15 +349,18 @@ public partial class MainWindow : Window
     {
         ProfileNameBox.Text = SelectedProfile?.Name ?? "";
         ProfileHotkeyBox.Text = SelectedProfile?.Hotkey ?? "";
+        ProcessBox.Text = SelectedProfile?.ProcessName ?? "";
     }
 
     /// <summary>Call after any profile change: persists, refreshes lists, tray menu and hotkeys.</summary>
     private void ProfilesChanged(int selectIndex)
     {
+        _autoTracker.Reset();
         _config.Save();
         FillProfiles(selectIndex);
         BuildTrayMenu();
         RegisterHotkeys();
+        UpdateAutoTimerState();
     }
 
     private void ProfileBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -258,6 +380,7 @@ public partial class MainWindow : Window
         string name = ProfileNameBox.Text.Trim();
         if (name.Length > 0) p.Name = name;
         p.Monitor = SelectedMonitor;
+        p.ProcessName = ProcessBox.Text.Trim();
         p.Settings = _current.Clone();
         ProfilesChanged(ProfileBox.SelectedIndex);
     }
@@ -267,7 +390,13 @@ public partial class MainWindow : Window
         string name = ProfileNameBox.Text.Trim();
         if (name.Length == 0 || _config.Profiles.Any(p => p.Name == name))
             name = $"{Loc.T("NewProfile")} {_config.Profiles.Count + 1}";
-        _config.Profiles.Add(new Profile { Name = name, Monitor = SelectedMonitor, Settings = _current.Clone() });
+        _config.Profiles.Add(new Profile
+        {
+            Name = name,
+            Monitor = SelectedMonitor,
+            ProcessName = ProcessBox.Text.Trim(),
+            Settings = _current.Clone(),
+        });
         ProfilesChanged(_config.Profiles.Count - 1);
     }
 
@@ -279,13 +408,27 @@ public partial class MainWindow : Window
         ProfilesChanged(Math.Max(0, index - 1));
     }
 
+    private void BrowseProcess_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Filter = "Programs (*.exe)|*.exe|All files (*.*)|*.*",
+            CheckFileExists = true,
+        };
+        if (dlg.ShowDialog(this) != true) return;
+
+        string exe = Path.GetFileName(dlg.FileName);
+        string existing = ProcessBox.Text.Trim();
+        ProcessBox.Text = string.IsNullOrEmpty(existing) ? exe : $"{existing}, {exe}";
+    }
+
     // ---------------- Hotkeys ----------------
 
     private void RegisterHotkeys()
     {
         UnregisterHotkeys();
         var failed = new List<string>();
-        Register(ResetHotkeyId, _config.ResetHotkey, ResetAll, failed);
+        Register(ResetHotkeyId, _config.ResetHotkey, () => ResetAll(), failed);
         for (int i = 0; i < _config.Profiles.Count; i++)
         {
             var profile = _config.Profiles[i];
@@ -328,6 +471,7 @@ public partial class MainWindow : Window
         if (sender == ResetHotkeyBox) _config.ResetHotkey = text;
         else if (SelectedProfile != null) SelectedProfile.Hotkey = text;
         _config.Save();
+        BuildTrayMenu();
         RegisterHotkeys();
     }
 
@@ -350,7 +494,7 @@ public partial class MainWindow : Window
         box.Text = Hotkey.Format(Keyboard.Modifiers, key);
     }
 
-    // ---------------- Options / notices ----------------
+    // ---------------- Options / auto-profile / display hotplug ----------------
 
     private void ReapplyCheck_Click(object sender, RoutedEventArgs e)
     {
@@ -359,7 +503,107 @@ public partial class MainWindow : Window
         _config.Save();
     }
 
+    private void AutoProfileCheck_Click(object sender, RoutedEventArgs e)
+    {
+        _config.AutoProfile = AutoProfileCheck.IsChecked == true;
+        _config.Save();
+        if (!_config.AutoProfile && _autoTracker.AutoActiveProfile != null)
+        {
+            _autoTracker.Reset();
+            RestorePreAutoState();
+        }
+        else if (!_config.AutoProfile)
+        {
+            _autoTracker.Reset();
+        }
+        UpdateAutoTimerState();
+    }
+
+    private void StartupProfileCheck_Click(object sender, RoutedEventArgs e)
+    {
+        _config.ApplyOnStartup = StartupProfileCheck.IsChecked == true;
+        if (_config.ApplyOnStartup && !string.IsNullOrEmpty(_activeProfileName))
+            _config.LastProfile = _activeProfileName;
+        _config.Save();
+    }
+
     private void StartupCheck_Click(object sender, RoutedEventArgs e) => AutoStart.Set(StartupCheck.IsChecked == true);
+
+    private void UpdateAutoTimerState() =>
+        _autoTimer.IsEnabled = _config.AutoProfile && _config.Profiles.Any(p => !string.IsNullOrWhiteSpace(p.ProcessName));
+
+    private void CheckForegroundApp()
+    {
+        string? proc = ForegroundProcess.GetActiveProcessName();
+        bool wasAuto = _autoTracker.AutoActiveProfile != null;
+        var decision = _autoTracker.Evaluate(proc, _config.Profiles);
+
+        if (decision.Kind == AutoSwitchKind.Activate && decision.Profile != null)
+        {
+            if (!wasAuto) SnapshotPreAutoState();
+            ApplyProfile(decision.Profile, manual: false, autoProcessName: proc);
+        }
+        else if (decision.Kind == AutoSwitchKind.RestorePrevious)
+        {
+            RestorePreAutoState();
+        }
+    }
+
+    private void SnapshotPreAutoState()
+    {
+        _preAutoApplied.Clear();
+        foreach (var (device, settings) in _applied)
+            _preAutoApplied[device] = settings.Clone();
+        _preAutoCurrent = _current.Clone();
+        _preAutoProfileName = _activeProfileName;
+        _preAutoMonitor = SelectedMonitor;
+    }
+
+    private void RestorePreAutoState()
+    {
+        _gamma.RestoreOriginal();
+        _applied.Clear();
+        foreach (var (device, settings) in _preAutoApplied)
+        {
+            _applied[device] = settings.Clone();
+            _gamma.SetRamp(device, settings.BuildRamp());
+        }
+
+        _current = _preAutoCurrent.Clone();
+        _activeProfileName = _preAutoProfileName;
+        string monitor = _gamma.Monitors.Any(m => m.DeviceName == _preAutoMonitor) ? _preAutoMonitor : "";
+        _suppress = true;
+        MonitorBox.SelectedItem = MonitorBox.Items.Cast<MonitorInfo>().First(m => m.DeviceName == monitor);
+        _suppress = false;
+        LoadSliders();
+
+        SetStatus(Loc.T("StatusAutoRestored"));
+        string tip = string.IsNullOrEmpty(_activeProfileName) ? "GammaDeck" : "GammaDeck - " + _activeProfileName;
+        _tray.Text = tip.Length > 63 ? tip[..63] : tip;
+        BuildTrayMenu();
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(HandleDisplaySettingsChanged);
+
+    private void HandleDisplaySettingsChanged()
+    {
+        string prevMonitor = SelectedMonitor;
+        _gamma.RefreshMonitors();
+
+        var activeDevices = new HashSet<string>(_gamma.Monitors.Select(m => m.DeviceName));
+        foreach (var missing in _applied.Keys.Where(d => !activeDevices.Contains(d)).ToList())
+            _applied.Remove(missing);
+
+        int idx = 0;
+        for (int i = 0; i < _gamma.Monitors.Count; i++)
+        {
+            if (_gamma.Monitors[i].DeviceName == prevMonitor) { idx = i + 1; break; }
+        }
+        FillMonitors(idx);
+        Reapply();
+        RefreshNotices();
+    }
 
     private void Unlock_Click(object sender, RoutedEventArgs e)
     {
@@ -396,7 +640,12 @@ public partial class MainWindow : Window
         foreach (var profile in _config.Profiles)
         {
             var p = profile;
-            menu.Items.Add(p.Name + (string.IsNullOrEmpty(p.Hotkey) ? "" : $"\t{p.Hotkey}"), null, (_, _) => ApplyProfile(p));
+            string label = p.Name + (string.IsNullOrEmpty(p.Hotkey) ? "" : $"\t{p.Hotkey}");
+            var item = new Forms.ToolStripMenuItem(label, null, (_, _) => ApplyProfile(p))
+            {
+                Checked = !string.IsNullOrEmpty(_activeProfileName) && _activeProfileName == p.Name,
+            };
+            menu.Items.Add(item);
         }
         menu.Items.Add(Loc.T("TrayReset"), null, (_, _) => ResetAll());
         menu.Items.Add(new Forms.ToolStripSeparator());
@@ -441,7 +690,9 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _reapplyTimer.Stop();
+        _autoTimer.Stop();
         UnregisterHotkeys();
         _tray.Visible = false;
         _tray.Dispose();
