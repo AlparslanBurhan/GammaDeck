@@ -18,6 +18,14 @@ public sealed class AppMatcherTests
     }
 
     [Fact]
+    public void FindExeName_ResolvesOwnProcessFromSnapshot()
+    {
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        string? name = ForegroundProcess.FindExeName((uint)self.Id);
+        Assert.Equal(self.ProcessName + ".exe", name, ignoreCase: true);
+    }
+
+    [Fact]
     public void MatchesProcess_SupportsCommaAndSemicolonLists()
     {
         const string pattern = "cs2.exe, EscapeFromTarkov; valorant.exe";

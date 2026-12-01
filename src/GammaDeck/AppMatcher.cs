@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 
 namespace GammaDeck;
 
@@ -103,9 +104,15 @@ internal sealed class AutoProfileTracker
     }
 }
 
-/// <summary>Reads the foreground window's executable name via read-only Win32 APIs.</summary>
+/// <summary>
+/// Reads the foreground window's executable name without opening a handle to that process
+/// (anti-cheat friendly): the name comes from a Toolhelp process snapshot.
+/// </summary>
 internal static class ForegroundProcess
 {
+    private static uint _cachedPid;
+    private static string? _cachedName;
+
     public static string? GetActiveProcessName()
     {
         IntPtr hwnd = Native.GetForegroundWindow();
@@ -114,19 +121,31 @@ internal static class ForegroundProcess
         _ = Native.GetWindowThreadProcessId(hwnd, out uint pid);
         if (pid == 0) return null;
 
-        IntPtr handle = Native.OpenProcess(Native.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (handle == IntPtr.Zero) return null;
+        // Only take a new snapshot when the foreground process changes.
+        if (pid == _cachedPid && _cachedName != null) return _cachedName;
+
+        string? name = FindExeName(pid);
+        _cachedPid = pid;
+        _cachedName = name;
+        return name;
+    }
+
+    internal static string? FindExeName(uint pid)
+    {
+        IntPtr snap = Native.CreateToolhelp32Snapshot(Native.TH32CS_SNAPPROCESS, 0);
+        if (snap == Native.INVALID_HANDLE_VALUE) return null;
         try
         {
-            var buffer = new char[512];
-            uint size = (uint)buffer.Length;
-            if (!Native.QueryFullProcessImageName(handle, 0, buffer, ref size) || size == 0)
-                return null;
-            return Path.GetFileName(new string(buffer, 0, (int)size));
+            var entry = new Native.PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<Native.PROCESSENTRY32W>() };
+            for (bool ok = Native.Process32FirstW(snap, ref entry); ok; ok = Native.Process32NextW(snap, ref entry))
+            {
+                if (entry.th32ProcessID == pid) return entry.szExeFile;
+            }
+            return null;
         }
         finally
         {
-            Native.CloseHandle(handle);
+            Native.CloseHandle(snap);
         }
     }
 }

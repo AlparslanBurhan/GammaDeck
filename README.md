@@ -21,7 +21,7 @@ Profiles and settings are stored in `%AppData%\GammaDeck\config.json`.
 ## How it works / anti-cheat
 
 GammaDeck only calls the Windows GDI functions `GetDeviceGammaRamp` / `SetDeviceGammaRamp`, which set the GPU's output lookup table (the same mechanism as Windows calibration and old tools like Gamma Panel).
-If auto-profile switching is enabled for an app, it only reads the foreground window's executable filename via `GetForegroundWindow` and `QueryFullProcessImageName` (`PROCESS_QUERY_LIMITED_INFORMATION`).
+If auto-profile switching is enabled for an app, it only reads the foreground window's executable filename via `GetForegroundWindow` and a Toolhelp process snapshot (`CreateToolhelp32Snapshot`). It never opens a handle to the game process.
 It does **not** inject into, hook, overlay or read memory of game processes, so anti-cheat systems such as BattlEye have nothing to detect in a game.
 It works on NVIDIA, AMD and Intel GPUs. (No warranty: every game's rules are its own.)
 
@@ -66,7 +66,7 @@ Pushing a tag like `v1.0.0` runs the GitHub Actions workflow, which builds the e
 
 **GammaDeck**, ekranın gama / parlaklık / kontrast ayarını değiştiren küçük, koyu temalı (RivaTuner tarzı) bir Windows aracıdır. Asıl amaç: Escape from Tarkov gibi karanlık oyunlarda tek tuşla daha aydınlık bir "gece" profiline geçmek.
 
-- **Nasıl çalışır / anti-cheat:** Sadece Windows'un `SetDeviceGammaRamp` fonksiyonuyla ekran kartının çıkış eğrisini (LUT) değiştirir. Uygulama/oyun algılama aktifken yalnızca ön plandaki pencerenin `.exe` adını (`GetForegroundWindow` + `QueryFullProcessImageName`) okur. Oyuna enjeksiyon, hook, overlay veya bellek okuma yoktur; bu yüzden BattlEye gibi anti-cheat sistemlerinin oyunda yakalayacağı bir şey yoktur.
+- **Nasıl çalışır / anti-cheat:** Sadece Windows'un `SetDeviceGammaRamp` fonksiyonuyla ekran kartının çıkış eğrisini (LUT) değiştirir. Uygulama/oyun algılama aktifken yalnızca ön plandaki pencerenin `.exe` adını (`GetForegroundWindow` + `CreateToolhelp32Snapshot` süreç listesi) okur; oyun process'ine handle bile açmaz. Oyuna enjeksiyon, hook, overlay veya bellek okuma yoktur; bu yüzden BattlEye gibi anti-cheat sistemlerinin oyunda yakalayacağı bir şey yoktur.
 - **Profiller, kısayollar ve otomatik geçiş:** Varsayılan `Ctrl+Alt+1` (Masaüstü), `Ctrl+Alt+2` (Tarkov Gece), `Ctrl+Alt+0` (sıfırla). Her profile isteğe bağlı uygulama/oyun adı (örn. `EscapeFromTarkov.exe`) bağlanabilir; Alt-Tab ile çıkıldığında önceki renkler otomatik geri yüklenir. Ayarlar `%AppData%\GammaDeck\config.json` içinde.
 - **GdiIcmGammaRange:** Windows güçlü eğrileri varsayılan olarak reddeder. `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM` altında `GdiIcmGammaRange` = 256 (DWORD) bu sınırı kaldırır. Uygulama bunu sessizce yapmaz; yönetici onayı (UAC) isteyen bir buton sunar. Sonrasında oturumu kapatıp açın veya yeniden başlatın.
 - **HDR:** HDR açıkken gama eğrisi etkisizdir; uygulama bir uyarı gösterir.
