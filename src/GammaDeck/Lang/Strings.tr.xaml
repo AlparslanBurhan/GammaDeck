@@ -1,0 +1,48 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=System.Runtime">
+    <sys:String x:Key="LangSwitch">EN</sys:String>
+    <sys:String x:Key="LanguageTip">Switch to English</sys:String>
+    <sys:String x:Key="MinimizeTip">Tepsiye küçült</sys:String>
+    <sys:String x:Key="CloseTip">Çıkış (orijinal renkleri geri yükler)</sys:String>
+
+    <sys:String x:Key="Display">EKRAN</sys:String>
+    <sys:String x:Key="AllMonitors">Tüm monitörler</sys:String>
+    <sys:String x:Key="Color">RENK</sys:String>
+    <sys:String x:Key="ChannelAll">TÜMÜ</sys:String>
+    <sys:String x:Key="Gamma">Gama</sys:String>
+    <sys:String x:Key="Brightness">Parlaklık</sys:String>
+    <sys:String x:Key="Contrast">Kontrast</sys:String>
+    <sys:String x:Key="Reset">Sıfırla</sys:String>
+
+    <sys:String x:Key="Profiles">PROFİLLER</sys:String>
+    <sys:String x:Key="Apply">Uygula</sys:String>
+    <sys:String x:Key="Save">Kaydet</sys:String>
+    <sys:String x:Key="New">Yeni</sys:String>
+    <sys:String x:Key="Delete">Sil</sys:String>
+    <sys:String x:Key="Name">Ad</sys:String>
+    <sys:String x:Key="Hotkey">Kısayol</sys:String>
+    <sys:String x:Key="HotkeyTip">Tıklayın, sonra tuş kombinasyonuna basın. Backspace temizler.</sys:String>
+    <sys:String x:Key="SaveTip">Mevcut renkleri ve ekranı seçili profile kaydet</sys:String>
+    <sys:String x:Key="NewProfile">Profil</sys:String>
+
+    <sys:String x:Key="Options">SEÇENEKLER</sys:String>
+    <sys:String x:Key="Reapply">2,5 sn'de bir yeniden uygula (bazı tam ekran oyunlar sıfırlar)</sys:String>
+    <sys:String x:Key="StartWithWindows">Windows ile başlat (tepside)</sys:String>
+    <sys:String x:Key="ResetHotkey">Sıfırlama kısayolu</sys:String>
+
+    <sys:String x:Key="RangeNotice">Windows gama eğrisinin ne kadar değişebileceğini sınırlar; güçlü ayarlar reddedilebilir. Kayıt defterinde GdiIcmGammaRange = 256 yapmak bu sınırı kaldırır (yönetici izni gerekir).</sys:String>
+    <sys:String x:Key="RangeButton">Tam aralığı aç (yönetici)</sys:String>
+    <sys:String x:Key="RangeDone">GdiIcmGammaRange artık 256. Etkili olması için oturumu kapatıp açın veya Windows'u yeniden başlatın.</sys:String>
+    <sys:String x:Key="RangeFailed">GdiIcmGammaRange ayarlanamadı (iptal edildi veya izin yok).</sys:String>
+    <sys:String x:Key="HdrNotice">HDR açık ({0}). HDR modunda gama eğrisi etkisizdir; Windows ekran ayarlarından HDR'yi kapatın.</sys:String>
+
+    <sys:String x:Key="StatusApplied">Profil uygulandı: {0}</sys:String>
+    <sys:String x:Key="StatusRejected">Windows bu eğriyi reddetti. Daha hafif değerler kullanın veya tam aralığı açın.</sys:String>
+    <sys:String x:Key="StatusHotkeyFailed">Kısayol kaydedilemedi (kullanımda veya geçersiz): {0}</sys:String>
+    <sys:String x:Key="StatusReset">Orijinal ekran renkleri geri yüklendi.</sys:String>
+
+    <sys:String x:Key="TrayShow">Göster</sys:String>
+    <sys:String x:Key="TrayReset">Varsayılana sıfırla</sys:String>
+    <sys:String x:Key="TrayExit">Çıkış</sys:String>
+</ResourceDictionary>

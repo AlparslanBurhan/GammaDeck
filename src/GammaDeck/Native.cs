@@ -1,0 +1,116 @@
+using System;
+using System.Runtime.InteropServices;
+
+namespace GammaDeck;
+
+internal static class Native
+{
+    // ---- Display devices / gamma ramp (user32, gdi32) ----
+
+    public const int DISPLAY_DEVICE_ATTACHED_TO_DESKTOP = 0x1;
+    public const int DISPLAY_DEVICE_PRIMARY_DEVICE = 0x4;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct DISPLAY_DEVICE
+    {
+        public int cb;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+        public int StateFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool EnumDisplayDevices(string? lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
+
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr CreateDC(string? lpszDriver, string lpszDevice, string? lpszOutput, IntPtr lpInitData);
+
+    [DllImport("gdi32.dll")]
+    public static extern bool DeleteDC(IntPtr hdc);
+
+    // Ramp layout: 3 x 256 WORDs (red, green, blue).
+    [DllImport("gdi32.dll")]
+    public static extern bool SetDeviceGammaRamp(IntPtr hdc, [In] ushort[] lpRamp);
+
+    [DllImport("gdi32.dll")]
+    public static extern bool GetDeviceGammaRamp(IntPtr hdc, [Out] ushort[] lpRamp);
+
+    // ---- Global hotkeys ----
+
+    public const int WM_HOTKEY = 0x0312;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll")]
+    public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    // ---- Display configuration (HDR detection) ----
+
+    public const uint QDC_ONLY_ACTIVE_PATHS = 2;
+    public const uint DEVICE_INFO_GET_SOURCE_NAME = 1;
+    public const uint DEVICE_INFO_GET_ADVANCED_COLOR_INFO = 9;
+    public const uint DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2 = 15;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct LUID { public uint LowPart; public int HighPart; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PATH_SOURCE_INFO { public LUID adapterId; public uint id; public uint modeInfoIdx; public uint statusFlags; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PATH_TARGET_INFO
+    {
+        public LUID adapterId; public uint id; public uint modeInfoIdx; public uint outputTechnology;
+        public uint rotation; public uint scaling; public uint refreshNumerator; public uint refreshDenominator;
+        public uint scanLineOrdering; public int targetAvailable; public uint statusFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PATH_INFO { public PATH_SOURCE_INFO sourceInfo; public PATH_TARGET_INFO targetInfo; public uint flags; }
+
+    // Mode info is never read; only its size (64 bytes) matters.
+    [StructLayout(LayoutKind.Sequential, Size = 64)]
+    public struct MODE_INFO { public uint infoType; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DEVICE_INFO_HEADER { public uint type; public uint size; public LUID adapterId; public uint id; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ADVANCED_COLOR_INFO
+    {
+        public DEVICE_INFO_HEADER header; public uint value; public uint colorEncoding; public uint bitsPerColorChannel;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ADVANCED_COLOR_INFO_2
+    {
+        public DEVICE_INFO_HEADER header; public uint value; public uint colorEncoding; public uint bitsPerColorChannel;
+        public uint activeColorMode; // 0 = SDR, 1 = WCG, 2 = HDR
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct SOURCE_DEVICE_NAME
+    {
+        public DEVICE_INFO_HEADER header;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string viewGdiDeviceName;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern int GetDisplayConfigBufferSizes(uint flags, out uint numPathArrayElements, out uint numModeInfoArrayElements);
+
+    [DllImport("user32.dll")]
+    public static extern int QueryDisplayConfig(uint flags, ref uint numPathArrayElements, [Out] PATH_INFO[] pathArray,
+        ref uint numModeInfoArrayElements, [Out] MODE_INFO[] modeInfoArray, IntPtr currentTopologyId);
+
+    [DllImport("user32.dll")]
+    public static extern int DisplayConfigGetDeviceInfo(ref ADVANCED_COLOR_INFO info);
+
+    [DllImport("user32.dll")]
+    public static extern int DisplayConfigGetDeviceInfo(ref ADVANCED_COLOR_INFO_2 info);
+
+    [DllImport("user32.dll")]
+    public static extern int DisplayConfigGetDeviceInfo(ref SOURCE_DEVICE_NAME info);
+}

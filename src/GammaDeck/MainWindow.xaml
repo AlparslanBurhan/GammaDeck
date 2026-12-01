@@ -1,0 +1,156 @@
+<Window x:Class="GammaDeck.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="GammaDeck" Icon="/app.ico" Width="440" SizeToContent="Height"
+        WindowStyle="None" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
+        Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+        Foreground="{StaticResource Text}" FontFamily="Segoe UI" FontSize="12"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
+        Activated="Window_Activated">
+    <DockPanel>
+        <!-- Title bar -->
+        <Grid DockPanel.Dock="Top" Height="32" Background="{StaticResource Panel}"
+              MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                <TextBlock Text="GAMMA" FontWeight="Bold" Foreground="{StaticResource Accent}" />
+                <TextBlock Text="DECK" FontWeight="Bold" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Style="{StaticResource TitleButton}" Click="Lang_Click" FontSize="10" FontWeight="Bold"
+                        Content="{DynamicResource LangSwitch}" ToolTip="{DynamicResource LanguageTip}" />
+                <Button Style="{StaticResource TitleButton}" Click="Minimize_Click" ToolTip="{DynamicResource MinimizeTip}"
+                        FontFamily="Segoe MDL2 Assets" FontSize="10" Content="&#xE921;" />
+                <Button Style="{StaticResource CloseButton}" Click="Close_Click" ToolTip="{DynamicResource CloseTip}"
+                        FontFamily="Segoe MDL2 Assets" FontSize="10" Content="&#xE8BB;" />
+            </StackPanel>
+        </Grid>
+
+        <StackPanel Margin="14,2,14,14" Background="Transparent" PreviewMouseDown="Root_PreviewMouseDown">
+
+            <!-- Display -->
+            <TextBlock Style="{StaticResource Header}" Text="{DynamicResource Display}" />
+            <ComboBox x:Name="MonitorBox" DisplayMemberPath="Label" SelectionChanged="MonitorBox_SelectionChanged" />
+
+            <!-- Color -->
+            <Grid Margin="0,12,0,5">
+                <TextBlock Style="{StaticResource Header}" Margin="0" VerticalAlignment="Center" Text="{DynamicResource Color}" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <RadioButton Style="{StaticResource Segment}" GroupName="Channel" Tag="-1" IsChecked="True"
+                                 Content="{DynamicResource ChannelAll}" Checked="Channel_Checked" />
+                    <RadioButton Style="{StaticResource Segment}" GroupName="Channel" Tag="0" Content="R" Checked="Channel_Checked" />
+                    <RadioButton Style="{StaticResource Segment}" GroupName="Channel" Tag="1" Content="G" Checked="Channel_Checked" />
+                    <RadioButton Style="{StaticResource Segment}" GroupName="Channel" Tag="2" Content="B" Checked="Channel_Checked" />
+                </StackPanel>
+            </Grid>
+
+            <Border Height="96" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}"
+                    BorderThickness="1" CornerRadius="3" Margin="0,0,0,6">
+                <Canvas x:Name="CurveCanvas" ClipToBounds="True" Margin="1" SizeChanged="CurveCanvas_SizeChanged">
+                    <Line x:Name="IdentityLine" Stroke="{StaticResource Line}" StrokeDashArray="3 3" />
+                    <Polyline x:Name="CurveB" Stroke="#4F8BFF" StrokeThickness="1.5" />
+                    <Polyline x:Name="CurveG" Stroke="#4FD27A" StrokeThickness="1.5" />
+                    <Polyline x:Name="CurveR" Stroke="#FF5A5A" StrokeThickness="1.5" />
+                    <Polyline x:Name="CurveAll" Stroke="{StaticResource Accent}" StrokeThickness="2" />
+                </Canvas>
+            </Border>
+
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="80" />
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="48" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="26" />
+                    <RowDefinition Height="26" />
+                    <RowDefinition Height="26" />
+                </Grid.RowDefinitions>
+
+                <TextBlock Style="{StaticResource Label}" Text="{DynamicResource Gamma}" />
+                <Slider x:Name="GammaSlider" Grid.Column="1" VerticalAlignment="Center"
+                        Minimum="0.3" Maximum="3" Value="1" TickFrequency="0.01" IsSnapToTickEnabled="True"
+                        SmallChange="0.01" LargeChange="0.1" ValueChanged="Slider_ValueChanged" />
+                <TextBlock Grid.Column="2" Style="{StaticResource Value}"
+                           Text="{Binding Value, ElementName=GammaSlider, StringFormat={}{0:0.00}}" />
+
+                <TextBlock Grid.Row="1" Style="{StaticResource Label}" Text="{DynamicResource Brightness}" />
+                <Slider x:Name="BrightnessSlider" Grid.Row="1" Grid.Column="1" VerticalAlignment="Center"
+                        Minimum="-100" Maximum="100" Value="0" TickFrequency="1" IsSnapToTickEnabled="True"
+                        SmallChange="1" LargeChange="10" ValueChanged="Slider_ValueChanged" />
+                <TextBlock Grid.Row="1" Grid.Column="2" Style="{StaticResource Value}"
+                           Text="{Binding Value, ElementName=BrightnessSlider, StringFormat={}{0:+0;-0;0}}" />
+
+                <TextBlock Grid.Row="2" Style="{StaticResource Label}" Text="{DynamicResource Contrast}" />
+                <Slider x:Name="ContrastSlider" Grid.Row="2" Grid.Column="1" VerticalAlignment="Center"
+                        Minimum="-100" Maximum="100" Value="0" TickFrequency="1" IsSnapToTickEnabled="True"
+                        SmallChange="1" LargeChange="10" ValueChanged="Slider_ValueChanged" />
+                <TextBlock Grid.Row="2" Grid.Column="2" Style="{StaticResource Value}"
+                           Text="{Binding Value, ElementName=ContrastSlider, StringFormat={}{0:+0;-0;0}}" />
+            </Grid>
+            <Button Content="{DynamicResource Reset}" HorizontalAlignment="Right" Margin="0,4,0,0" Click="Reset_Click" />
+
+            <!-- Profiles -->
+            <TextBlock Style="{StaticResource Header}" Text="{DynamicResource Profiles}" />
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="ProfileBox" DisplayMemberPath="Name" SelectionChanged="ProfileBox_SelectionChanged" />
+                <Button Grid.Column="1" Margin="6,0,0,0" Content="{DynamicResource Apply}" Click="ApplyProfile_Click" />
+            </Grid>
+            <Grid Margin="0,6,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="80" />
+                    <ColumnDefinition />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="30" />
+                    <RowDefinition Height="30" />
+                </Grid.RowDefinitions>
+                <TextBlock Style="{StaticResource Label}" Text="{DynamicResource Name}" />
+                <TextBox x:Name="ProfileNameBox" Grid.Column="1" Height="26" />
+                <TextBlock Grid.Row="1" Style="{StaticResource Label}" Text="{DynamicResource Hotkey}" />
+                <TextBox x:Name="ProfileHotkeyBox" Grid.Row="1" Grid.Column="1" Height="26" IsReadOnly="True"
+                         Cursor="Hand" IsReadOnlyCaretVisible="False" ToolTip="{DynamicResource HotkeyTip}"
+                         PreviewKeyDown="HotkeyBox_PreviewKeyDown" GotKeyboardFocus="HotkeyBox_GotKeyboardFocus"
+                         LostKeyboardFocus="HotkeyBox_LostKeyboardFocus" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+                <Button Content="{DynamicResource Save}" ToolTip="{DynamicResource SaveTip}" Click="SaveProfile_Click" />
+                <Button Content="{DynamicResource New}" Margin="6,0,0,0" Click="NewProfile_Click" />
+                <Button Content="{DynamicResource Delete}" Margin="6,0,0,0" Click="DeleteProfile_Click" />
+            </StackPanel>
+
+            <!-- Options -->
+            <TextBlock Style="{StaticResource Header}" Text="{DynamicResource Options}" />
+            <CheckBox x:Name="ReapplyCheck" Content="{DynamicResource Reapply}" Click="ReapplyCheck_Click" />
+            <CheckBox x:Name="StartupCheck" Content="{DynamicResource StartWithWindows}" Margin="0,7,0,0" Click="StartupCheck_Click" />
+            <Grid Margin="0,7,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="140" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Style="{StaticResource Label}" Text="{DynamicResource ResetHotkey}" />
+                <TextBox x:Name="ResetHotkeyBox" Grid.Column="1" Height="26" IsReadOnly="True"
+                         Cursor="Hand" IsReadOnlyCaretVisible="False" ToolTip="{DynamicResource HotkeyTip}"
+                         PreviewKeyDown="HotkeyBox_PreviewKeyDown" GotKeyboardFocus="HotkeyBox_GotKeyboardFocus"
+                         LostKeyboardFocus="HotkeyBox_LostKeyboardFocus" />
+            </Grid>
+
+            <!-- Notices -->
+            <Border x:Name="RangeNotice" Style="{StaticResource Notice}" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock x:Name="RangeText" TextWrapping="Wrap" />
+                    <Button x:Name="RangeButton" Content="{DynamicResource RangeButton}" HorizontalAlignment="Left"
+                            Margin="0,6,0,0" Click="Unlock_Click" />
+                </StackPanel>
+            </Border>
+            <Border x:Name="HdrNotice" Style="{StaticResource Notice}" Visibility="Collapsed">
+                <TextBlock x:Name="HdrText" TextWrapping="Wrap" />
+            </Border>
+            <TextBlock x:Name="StatusText" Foreground="{StaticResource Dim}" TextWrapping="Wrap"
+                       Margin="0,10,0,0" Visibility="Collapsed" />
+        </StackPanel>
+    </DockPanel>
+</Window>
