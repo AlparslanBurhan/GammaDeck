@@ -41,6 +41,13 @@
     <sys:String x:Key="RangeDone">GdiIcmGammaRange artık 256. Etkili olması için oturumu kapatıp açın veya Windows'u yeniden başlatın.</sys:String>
     <sys:String x:Key="RangeFailed">GdiIcmGammaRange ayarlanamadı (iptal edildi veya izin yok).</sys:String>
     <sys:String x:Key="HdrNotice">HDR açık ({0}). HDR modunda gama eğrisi etkisizdir; Windows ekran ayarlarından HDR'yi kapatın.</sys:String>
+    <sys:String x:Key="CheckUpdateTip">GitHub'dan güncelleme kontrol et</sys:String>
+    <sys:String x:Key="UpdateNotice">Yeni sürüm mevcut: {0} (mevcut: {1}).</sys:String>
+    <sys:String x:Key="UpdateButton">İndir</sys:String>
+    <sys:String x:Key="UpdateChecking">Güncellemeler kontrol ediliyor...</sys:String>
+    <sys:String x:Key="UpdateUpToDate">GammaDeck güncel ({0}).</sys:String>
+    <sys:String x:Key="UpdateFailed">Güncelleme kontrol edilemedi (bağlantı yok veya GitHub'a ulaşılamadı).</sys:String>
+    <sys:String x:Key="TrayUpdate">Yeni sürüm: {0}</sys:String>
 
     <sys:String x:Key="StatusApplied">Profil uygulandı: {0}</sys:String>
     <sys:String x:Key="StatusAutoApplied">Otomatik uygulandı ({1}): {0}</sys:String>

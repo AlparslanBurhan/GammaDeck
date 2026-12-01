@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -29,8 +30,11 @@ public partial class MainWindow : Window
     private readonly Dictionary<int, Action> _hotkeys = new();
     private readonly AutoProfileTracker _autoTracker = new();
 
+    private sealed record AppliedEntry(ColorSettings Settings, ushort[] Ramp);
+
     /// <summary>Settings currently applied per display (device name). Re-applied by the timer.</summary>
-    private readonly Dictionary<string, ColorSettings> _applied = new();
+    private readonly Dictionary<string, AppliedEntry> _applied = new();
+    private readonly ushort[] _reapplyReadBuffer = new ushort[768];
 
     /// <summary>Snapshot of manual state before auto-profile activated, restored when leaving the app.</summary>
     private readonly Dictionary<string, ColorSettings> _preAutoApplied = new();
@@ -44,6 +48,9 @@ public partial class MainWindow : Window
     private int _channel = -1; // -1 = all channels, 0/1/2 = R/G/B
     private bool _suppress = true; // ignore control events while filling controls from code
     private bool _rangeJustSet;
+    private bool _checkingUpdates;
+    private bool _closed;
+    private UpdateInfo? _availableUpdate;
 
     public MainWindow(GammaService gamma, AppConfig config)
     {
@@ -74,6 +81,7 @@ public partial class MainWindow : Window
         StartupProfileCheck.IsChecked = _config.ApplyOnStartup;
         StartupCheck.IsChecked = AutoStart.IsEnabled();
         ResetHotkeyBox.Text = _config.ResetHotkey;
+        VersionText.Text = UpdateChecker.CurrentVersionText;
         _suppress = false;
 
         LoadSliders();
@@ -88,6 +96,8 @@ public partial class MainWindow : Window
             var startupProfile = _config.Profiles.FirstOrDefault(p => p.Name == _config.LastProfile);
             if (startupProfile != null) ApplyProfile(startupProfile, manual: false);
         }
+
+        _ = CheckForUpdatesAsync(manual: false);
     }
 
     // ---------------- Gamma ----------------
@@ -105,7 +115,7 @@ public partial class MainWindow : Window
         bool ok = true;
         foreach (var device in Targets(monitor))
         {
-            _applied[device] = settings.Clone();
+            _applied[device] = new AppliedEntry(settings.Clone(), ramp);
             ok &= _gamma.SetRamp(device, ramp);
         }
         return ok;
@@ -118,9 +128,32 @@ public partial class MainWindow : Window
         DrawCurve();
     }
 
-    private void Reapply()
+    private void Reapply(bool force = false)
     {
-        foreach (var (device, settings) in _applied) _gamma.SetRamp(device, settings.BuildRamp());
+        if (_applied.Count == 0) return;
+
+        string? activeProc = null;
+        bool procResolved = false;
+
+        foreach (var (device, entry) in _applied)
+        {
+            if (force)
+            {
+                _gamma.SetRamp(device, entry.Ramp);
+                continue;
+            }
+
+            _gamma.SetRampIfChanged(device, entry.Ramp, _reapplyReadBuffer, out bool overwritten);
+            if (overwritten)
+            {
+                if (!procResolved)
+                {
+                    activeProc = ForegroundProcess.GetActiveProcessName();
+                    procResolved = true;
+                }
+                OverrideLog.Record(device, activeProc);
+            }
+        }
     }
 
     private void ResetAll(bool manual = true)
@@ -282,7 +315,7 @@ public partial class MainWindow : Window
     {
         if (_suppress) return;
         string first = Targets(SelectedMonitor).FirstOrDefault() ?? "";
-        _current = _applied.TryGetValue(first, out var s) ? s.Clone() : new ColorSettings();
+        _current = _applied.TryGetValue(first, out var entry) ? entry.Settings.Clone() : new ColorSettings();
         LoadSliders();
     }
 
@@ -552,8 +585,8 @@ public partial class MainWindow : Window
     private void SnapshotPreAutoState()
     {
         _preAutoApplied.Clear();
-        foreach (var (device, settings) in _applied)
-            _preAutoApplied[device] = settings.Clone();
+        foreach (var (device, entry) in _applied)
+            _preAutoApplied[device] = entry.Settings.Clone();
         _preAutoCurrent = _current.Clone();
         _preAutoProfileName = _activeProfileName;
         _preAutoMonitor = SelectedMonitor;
@@ -561,12 +594,18 @@ public partial class MainWindow : Window
 
     private void RestorePreAutoState()
     {
-        _gamma.RestoreOriginal();
+        var toRestore = _gamma.Monitors
+            .Select(m => m.DeviceName)
+            .Where(d => !_preAutoApplied.ContainsKey(d))
+            .ToList();
+        if (toRestore.Count > 0) _gamma.RestoreOriginal(toRestore);
+
         _applied.Clear();
         foreach (var (device, settings) in _preAutoApplied)
         {
-            _applied[device] = settings.Clone();
-            _gamma.SetRamp(device, settings.BuildRamp());
+            var ramp = settings.BuildRamp();
+            _applied[device] = new AppliedEntry(settings.Clone(), ramp);
+            _gamma.SetRamp(device, ramp);
         }
 
         _current = _preAutoCurrent.Clone();
@@ -601,7 +640,7 @@ public partial class MainWindow : Window
             if (_gamma.Monitors[i].DeviceName == prevMonitor) { idx = i + 1; break; }
         }
         FillMonitors(idx);
-        Reapply();
+        Reapply(force: true);
         RefreshNotices();
     }
 
@@ -622,6 +661,52 @@ public partial class MainWindow : Window
         var hdr = Hdr.EnabledDisplays();
         HdrNotice.Visibility = hdr.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         HdrText.Text = string.Format(Loc.T("HdrNotice"), string.Join(", ", hdr.Select(d => d.Replace(@"\\.\DISPLAY", "#"))));
+
+        UpdateNotice.Visibility = _availableUpdate != null ? Visibility.Visible : Visibility.Collapsed;
+        if (_availableUpdate != null)
+            UpdateText.Text = string.Format(Loc.T("UpdateNotice"), _availableUpdate.Tag, UpdateChecker.CurrentVersionText);
+    }
+
+    private async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (_checkingUpdates || _closed) return;
+        _checkingUpdates = true;
+        if (manual) SetStatus(Loc.T("UpdateChecking"));
+
+        try
+        {
+            var (ok, update) = await UpdateChecker.CheckAsync();
+            if (_closed) return;
+
+            if (update != null)
+            {
+                _availableUpdate = update;
+                RefreshNotices();
+                BuildTrayMenu();
+                if (manual) SetStatus("");
+            }
+            else if (manual)
+            {
+                SetStatus(ok
+                    ? string.Format(Loc.T("UpdateUpToDate"), UpdateChecker.CurrentVersionText)
+                    : Loc.T("UpdateFailed"));
+            }
+        }
+        finally
+        {
+            _checkingUpdates = false;
+        }
+    }
+
+    private void Update_Click(object sender, RoutedEventArgs e)
+    {
+        if (_availableUpdate != null) UpdateChecker.OpenReleasePage(_availableUpdate.Url);
+    }
+
+    private void VersionText_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        _ = CheckForUpdatesAsync(manual: true);
     }
 
     private void SetStatus(string text)
@@ -648,6 +733,11 @@ public partial class MainWindow : Window
             menu.Items.Add(item);
         }
         menu.Items.Add(Loc.T("TrayReset"), null, (_, _) => ResetAll());
+        if (_availableUpdate != null)
+        {
+            var update = _availableUpdate;
+            menu.Items.Add(string.Format(Loc.T("TrayUpdate"), update.Tag), null, (_, _) => UpdateChecker.OpenReleasePage(update.Url));
+        }
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(Loc.T("TrayExit"), null, (_, _) => Close());
 
@@ -690,6 +780,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _closed = true;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _reapplyTimer.Stop();
         _autoTimer.Stop();

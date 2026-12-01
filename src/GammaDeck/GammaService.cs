@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace GammaDeck;
@@ -40,6 +41,27 @@ public sealed class GammaService
 
     public bool SetRamp(string device, ushort[] ramp) => !_closed && Write(device, ramp);
 
+    /// <summary>
+    /// Compares the display's current GPU gamma ramp against <paramref name="expectedRamp"/> using
+    /// <paramref name="readBuffer"/> (zero allocation) and re-applies only if it drifted.
+    /// Sets <paramref name="overwritten"/> to true when an external ramp change was detected.
+    /// </summary>
+    public bool SetRampIfChanged(string device, ushort[] expectedRamp, ushort[] readBuffer, out bool overwritten)
+    {
+        overwritten = false;
+        if (_closed) return false;
+
+        if (TryGetRamp(device, readBuffer))
+        {
+            if (RampsEqual(readBuffer, expectedRamp)) return true;
+            overwritten = true;
+        }
+        return Write(device, expectedRamp);
+    }
+
+    internal static bool RampsEqual(ReadOnlySpan<ushort> a, ReadOnlySpan<ushort> b) =>
+        a.Length == b.Length && a.SequenceEqual(b);
+
     /// <summary>Restores the ramps captured at startup on all displays.</summary>
     public void RestoreOriginal()
     {
@@ -72,13 +94,15 @@ public sealed class GammaService
 
     private static ushort[]? GetRamp(string device)
     {
+        var ramp = new ushort[768];
+        return TryGetRamp(device, ramp) ? ramp : null;
+    }
+
+    private static bool TryGetRamp(string device, ushort[] buffer)
+    {
         IntPtr hdc = Native.CreateDC(null, device, null, IntPtr.Zero);
-        if (hdc == IntPtr.Zero) return null;
-        try
-        {
-            var ramp = new ushort[768];
-            return Native.GetDeviceGammaRamp(hdc, ramp) ? ramp : null;
-        }
+        if (hdc == IntPtr.Zero) return false;
+        try { return Native.GetDeviceGammaRamp(hdc, buffer); }
         finally { Native.DeleteDC(hdc); }
     }
 
@@ -99,5 +123,37 @@ public sealed class GammaService
             list.Add(new MonitorInfo(adapter.DeviceName, $"{number}: {friendly}{primary}"));
         }
         return list;
+    }
+}
+
+/// <summary>
+/// Tiny, size-capped log of external gamma ramp overwrites detected during re-apply.
+/// Capped at 50 lines (~4 KB max) so it never bloats disk or memory.
+/// </summary>
+internal static class OverrideLog
+{
+    internal const int MaxLines = 50;
+    private const int TrimThreshold = 80;
+    private static string DefaultPath => Path.Combine(AppConfig.Dir, "overrides.log");
+
+    public static void Record(string device, string? foregroundProcess) =>
+        Record(DefaultPath, device, foregroundProcess, DateTime.Now);
+
+    internal static void Record(string filePath, string device, string? foregroundProcess, DateTime timestamp)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+            string proc = string.IsNullOrWhiteSpace(foregroundProcess) ? "(none)" : foregroundProcess;
+            string line = $"{timestamp:yyyy-MM-dd HH:mm:ss} | {device} | {proc}";
+            File.AppendAllLines(filePath, new[] { line });
+
+            var lines = File.ReadAllLines(filePath);
+            if (lines.Length > TrimThreshold)
+                File.WriteAllLines(filePath, lines[^MaxLines..]);
+        }
+        catch (Exception) { /* best effort diagnostic log */ }
     }
 }

@@ -41,6 +41,13 @@
     <sys:String x:Key="RangeDone">GdiIcmGammaRange is now 256. Sign out or restart Windows for it to take effect.</sys:String>
     <sys:String x:Key="RangeFailed">GdiIcmGammaRange was not set (cancelled or no permission).</sys:String>
     <sys:String x:Key="HdrNotice">HDR is on ({0}). Gamma ramps have no effect in HDR mode; turn HDR off in Windows display settings.</sys:String>
+    <sys:String x:Key="CheckUpdateTip">Check for updates on GitHub</sys:String>
+    <sys:String x:Key="UpdateNotice">New version available: {0} (current: {1}).</sys:String>
+    <sys:String x:Key="UpdateButton">Download</sys:String>
+    <sys:String x:Key="UpdateChecking">Checking for updates...</sys:String>
+    <sys:String x:Key="UpdateUpToDate">GammaDeck is up to date ({0}).</sys:String>
+    <sys:String x:Key="UpdateFailed">Could not check for updates (offline or GitHub unreachable).</sys:String>
+    <sys:String x:Key="TrayUpdate">Update available: {0}</sys:String>
 
     <sys:String x:Key="StatusApplied">Profile applied: {0}</sys:String>
     <sys:String x:Key="StatusAutoApplied">Auto-applied ({1}): {0}</sys:String>

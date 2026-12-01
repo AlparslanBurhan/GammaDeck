@@ -28,7 +28,7 @@ public sealed class AppConfig
     public string ResetHotkey { get; set; } = "Ctrl+Alt+0";
     public List<Profile> Profiles { get; set; } = new();
 
-    private static readonly string Dir =
+    internal static readonly string Dir =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GammaDeck");
     private static string DefaultFilePath => Path.Combine(Dir, "config.json");
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
