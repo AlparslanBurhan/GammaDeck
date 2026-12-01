@@ -9,9 +9,11 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
+using IOPath = System.IO.Path;
 
 namespace GammaDeck;
 
@@ -34,6 +36,8 @@ public partial class MainWindow : Window
     private readonly QuickPanel _quick;
 
     private sealed record AppliedEntry(ColorSettings Settings, ushort[] Ramp);
+    private sealed record ProfileCardRef(Profile Profile, Border CardBorder, Border AccentBar, Ellipse ActiveDot);
+    private sealed record SectionDotRef(Ellipse Dot, Func<bool> IsModified);
 
     /// <summary>Settings currently applied per display (device name). Re-applied by the timer.</summary>
     private readonly Dictionary<string, AppliedEntry> _applied = new();
@@ -51,6 +55,8 @@ public partial class MainWindow : Window
     /// <summary>What the sliders edit; applied to the display(s) selected in MonitorBox.</summary>
     private ColorSettings _current = new();
     private string _activeProfileName = "";
+    private int _selectedProfileIndex = -1;
+    private bool _profileDirty;
     private bool _live = true;
     private QuickOverlay _overlay;
     private bool _suppress = true; // ignore control events while filling controls from code
@@ -59,9 +65,11 @@ public partial class MainWindow : Window
     private bool _closed;
     private UpdateInfo? _availableUpdate;
 
-    // Adjustment controls.
+    // Adjustment controls & card refs.
     private sealed record SliderBinding(ParamSlider Slider, Func<ColorSettings, double> Get, Action<ColorSettings, double> Set);
     private readonly List<SliderBinding> _bindings = new();
+    private readonly List<ProfileCardRef> _profileCards = new();
+    private readonly List<SectionDotRef> _sectionDots = new();
     private ParamSlider _sharpSlider = null!;
     private TextBlock _sharpNote = null!;
     private ComboBox _colorblindBox = null!;
@@ -108,16 +116,17 @@ public partial class MainWindow : Window
         BuildPresetBar();
 
         FillMonitors(0);
-        FillProfiles(0);
         ReapplyCheck.IsChecked = _config.Reapply;
         AutoProfileCheck.IsChecked = _config.AutoProfile;
         StartupProfileCheck.IsChecked = _config.ApplyOnStartup;
         StartupCheck.IsChecked = AutoStart.IsEnabled();
         ResetHotkeyBox.Text = _config.ResetHotkey;
         VersionText.Text = UpdateChecker.CurrentVersionText;
+        OptionsVersionText.Text = $"GammaDeck {UpdateChecker.CurrentVersionText}";
         _suppress = false;
 
         LoadPreviewSource();
+        FillProfiles(0);
         LoadSliders();
         _reapplyTimer.IsEnabled = _config.Reapply;
         UpdateAutoTimerState();
@@ -133,7 +142,8 @@ public partial class MainWindow : Window
         }
         UpdateHeader();
         _ = RefreshSharpnessAsync();
-        _ = CheckForUpdatesAsync(manual: false);    }
+        _ = CheckForUpdatesAsync(manual: false);
+    }
 
     // ================= State exposed to the tray quick panel =================
 
@@ -301,6 +311,7 @@ public partial class MainWindow : Window
         _ = Ddc.RestoreAsync();
         _current = new ColorSettings();
         _activeProfileName = "";
+        _profileDirty = false;
         if (manual) _config.LastProfile = "";
         _config.Save();
         LoadSliders();
@@ -332,6 +343,8 @@ public partial class MainWindow : Window
                 _config.Save();
             }
         }
+        _profileDirty = SelectedProfile != null;
+        UpdateDirtyState();
         LoadSliders();
         SetStatus(Loc.T("StatusReset"));
         UpdateHeader();
@@ -347,6 +360,10 @@ public partial class MainWindow : Window
         _current = profile.Settings.Clone();
         _activeProfileName = profile.Name;
 
+        int idx = _config.Profiles.IndexOf(profile);
+        if (idx >= 0) _selectedProfileIndex = idx;
+        _profileDirty = false;
+
         if (manual && _config.LastProfile != profile.Name)
         {
             _config.LastProfile = profile.Name;
@@ -356,6 +373,7 @@ public partial class MainWindow : Window
         _suppress = true;
         MonitorBox.SelectedItem = MonitorBox.Items.Cast<MonitorInfo>().First(m => m.DeviceName == monitor);
         _suppress = false;
+        ShowSelectedProfile();
         LoadSliders();
 
         string status = !ok
@@ -379,6 +397,7 @@ public partial class MainWindow : Window
         _sharpNote.SetResourceReference(TextBlock.TextProperty, info != null ? "SharpNote" : "SharpUnsupported");
         if (_current.Sharpness >= 0) _sharpSlider.Value = _current.Sharpness;
         else if (info != null) _sharpSlider.Value = Math.Round(info.Current * 100.0 / info.Max);
+        UpdateSectionDots();
     }
 
     private void PushSharpness()
@@ -402,19 +421,38 @@ public partial class MainWindow : Window
         return s;
     }
 
-    private Expander Section(string headerKey, string icon, Action reset, params UIElement[] children)
+    private Expander Section(string headerKey, string icon, Action reset, Func<bool> isModified, params UIElement[] children)
     {
-        var title = new TextBlock { FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var title = new TextBlock { FontWeight = FontWeights.SemiBold, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         title.SetResourceReference(TextBlock.TextProperty, headerKey);
         var glyph = new TextBlock
         {
-            Text = icon, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 12,
-            Foreground = (Brush)FindResource("Accent"), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center,
+            Text = icon,
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            FontSize = 12,
+            Foreground = (Brush)FindResource("Accent"),
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
         };
+        var modDot = new Ellipse
+        {
+            Width = 6,
+            Height = 6,
+            Fill = (Brush)FindResource("Accent"),
+            Margin = new Thickness(7, 1, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+        _sectionDots.Add(new SectionDotRef(modDot, isModified));
+
         var resetButton = new Button
         {
-            Style = (Style)FindResource("Ghost"), Content = "\uE777",
-            FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 11,
+            Style = (Style)FindResource("Ghost"),
+            Content = "\uE777",
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            FontSize = 11,
+            Padding = new Thickness(6, 3, 6, 3),
+            MinWidth = 0,
         };
         resetButton.SetResourceReference(ToolTipProperty, "ResetSectionTip");
         resetButton.Click += (_, e) =>
@@ -425,13 +463,17 @@ public partial class MainWindow : Window
             OnEdited();
         };
 
-        var header = new DockPanel { LastChildFill = true, Width = 290 };
+        var leftHeader = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        leftHeader.Children.Add(glyph);
+        leftHeader.Children.Add(title);
+        leftHeader.Children.Add(modDot);
+
+        var header = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(resetButton, Dock.Right);
         header.Children.Add(resetButton);
-        header.Children.Add(glyph);
-        header.Children.Add(title);
+        header.Children.Add(leftHeader);
 
-        var body = new StackPanel { Margin = new Thickness(2, 0, 2, 0) };
+        var body = new StackPanel { Margin = new Thickness(2, 2, 2, 0) };
         foreach (var c in children) body.Children.Add(c);
         return new Expander { Style = (Style)FindResource("Section"), Header = header, Content = body };
     }
@@ -440,8 +482,10 @@ public partial class MainWindow : Window
     {
         var t = new TextBlock
         {
-            Foreground = (Brush)FindResource("Dim"), FontSize = 11, TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 2, 0, 6),
+            Foreground = (Brush)FindResource("Dim"),
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 2),
         };
         t.SetResourceReference(TextBlock.TextProperty, key);
         return t;
@@ -467,6 +511,9 @@ public partial class MainWindow : Window
                 _current.Contrast = d.Contrast; _current.BlackPoint = d.BlackPoint; _current.BlackLevel = d.BlackLevel;
                 _current.WhiteLevel = d.WhiteLevel; _current.Shadows = d.Shadows; _current.Highlights = d.Highlights;
             },
+            () => _current.Gamma != d.Gamma || _current.Exposure != d.Exposure || _current.Brightness != d.Brightness
+               || _current.Contrast != d.Contrast || _current.BlackPoint != d.BlackPoint || _current.BlackLevel != d.BlackLevel
+               || _current.WhiteLevel != d.WhiteLevel || _current.Shadows != d.Shadows || _current.Highlights != d.Highlights,
             Bind("Gamma", 0.3, 3, 1, 0.01, ParamSlider.Fixed2, s => s.Gamma, (s, v) => s.Gamma = v),
             Bind("Exposure", -100, 100, 0, 1, ParamSlider.Signed, s => s.Exposure, (s, v) => s.Exposure = v),
             Bind("Brightness", -100, 100, 0, 1, ParamSlider.Signed, s => s.Brightness, (s, v) => s.Brightness = v),
@@ -492,6 +539,8 @@ public partial class MainWindow : Window
                 _current.Saturation = d.Saturation; _current.Temperature = d.Temperature; _current.GreenMagenta = d.GreenMagenta;
                 _current.TintHue = d.TintHue; _current.TintStrength = d.TintStrength;
             },
+            () => _current.Saturation != d.Saturation || _current.Temperature != d.Temperature
+               || _current.GreenMagenta != d.GreenMagenta || _current.TintStrength != d.TintStrength,
             Bind("Saturation", 0, 200, 100, 1, ParamSlider.Percent, s => s.Saturation, (s, v) => s.Saturation = v),
             Bind("Temperature", 3000, 10000, 6500, 50, ParamSlider.Kelvin, s => s.Temperature, (s, v) => s.Temperature = v, tempBrush),
             Bind("GreenMagenta", -100, 100, 0, 1, ParamSlider.Signed, s => s.GreenMagenta, (s, v) => s.GreenMagenta = v, gmBrush),
@@ -513,12 +562,14 @@ public partial class MainWindow : Window
                 _current.Sharpness = -1;
                 _ = Ddc.RestoreAsync(Targets(SelectedMonitor)).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = RefreshSharpnessAsync()));
             },
+            () => _current.Sharpness >= 0,
             _sharpSlider, _sharpNote);
 
         var bw = Section("SectionBlackWhite", "\uE793", () => _current.BlackWhite = 0,
+            () => _current.BlackWhite > 0,
             Bind("Strength", 0, 100, 0, 1, ParamSlider.Percent, s => s.BlackWhite, (s, v) => s.BlackWhite = v));
 
-        _colorblindBox = new ComboBox { Margin = new Thickness(0, 2, 0, 6) };
+        _colorblindBox = new ComboBox { Margin = new Thickness(0, 2, 0, 8) };
         foreach (var key in new[] { "Protanopia", "Deuteranopia", "Tritanopia" })
         {
             var item = new ComboBoxItem();
@@ -532,7 +583,7 @@ public partial class MainWindow : Window
             OnEdited();
         };
         var typeRow = new DockPanel { Margin = new Thickness(0, 2, 0, 0) };
-        var typeLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+        var typeLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0), Foreground = (Brush)FindResource("Dim") };
         typeLabel.SetResourceReference(TextBlock.TextProperty, "ColorblindType");
         typeRow.Children.Add(typeLabel);
         typeRow.Children.Add(_colorblindBox);
@@ -541,6 +592,7 @@ public partial class MainWindow : Window
                 _current.ColorblindStrength = 0;
                 _current.ColorblindType = ColorblindType.Deuteranopia;
             },
+            () => _current.ColorblindStrength > 0,
             typeRow,
             Bind("Strength", 0, 100, 0, 1, ParamSlider.Percent, s => s.ColorblindStrength, (s, v) => s.ColorblindStrength = v));
 
@@ -562,6 +614,7 @@ public partial class MainWindow : Window
                     _current[ch].Brightness = 0;
                     _current[ch].Contrast = 0;
                 },
+                () => !_current[ch].IsNeutral,
                 Bind("Gamma", 0.3, 3, 1, 0.01, ParamSlider.Fixed2, s => s[ch].Gamma, (s, v) => s[ch].Gamma = v),
                 Bind("Brightness", -100, 100, 0, 1, ParamSlider.Signed, s => s[ch].Brightness, (s, v) => s[ch].Brightness = v),
                 Bind("Contrast", -100, 100, 0, 1, ParamSlider.Signed, s => s[ch].Contrast, (s, v) => s[ch].Contrast = v)));
@@ -585,7 +638,10 @@ public partial class MainWindow : Window
             int index = i;
             var rb = new RadioButton
             {
-                Style = (Style)FindResource("Segment"), GroupName = "CurveChannel", IsChecked = i == 0, MinWidth = 44,
+                Style = (Style)FindResource("Segment"),
+                GroupName = "CurveChannel",
+                IsChecked = i == 0,
+                MinWidth = 42,
             };
             if (i == 0) rb.SetResourceReference(ContentProperty, keys[0]);
             else rb.Content = keys[i];
@@ -621,9 +677,8 @@ public partial class MainWindow : Window
         {
             var chip = new RadioButton { Style = (Style)FindResource("Chip"), GroupName = "Presets" };
             chip.SetResourceReference(ContentProperty, key);
-            chip.Checked += (_, _) =>
+            chip.Click += (_, _) =>
             {
-                if (_suppress) return;
                 int sharp = _current.Sharpness;
                 _current = create();
                 _current.Sharpness = sharp;
@@ -640,6 +695,13 @@ public partial class MainWindow : Window
         AdjustPage.Visibility = sender == TabAdjust ? Visibility.Visible : Visibility.Collapsed;
         CurvesPage.Visibility = sender == TabCurves ? Visibility.Visible : Visibility.Collapsed;
         ChannelsPage.Visibility = sender == TabChannels ? Visibility.Visible : Visibility.Collapsed;
+        OptionsPage.Visibility = sender == TabOptions ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateSectionDots()
+    {
+        foreach (var s in _sectionDots)
+            s.Dot.Visibility = s.IsModified() ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void LoadSliders()
@@ -652,6 +714,7 @@ public partial class MainWindow : Window
         _curveEditor.Points = _current.Curves[_curveIndex];
         _current.Curves[_curveIndex] = _curveEditor.Points;
         _suppress = old;
+        UpdateSectionDots();
         SchedulePreview();
     }
 
@@ -665,9 +728,15 @@ public partial class MainWindow : Window
             _activeProfileName = "";
             UpdateHeader();
         }
+        if (SelectedProfile != null)
+        {
+            _profileDirty = true;
+            UpdateDirtyState();
+        }
         if (!keepPreset)
             foreach (RadioButton chip in PresetBar.Children) chip.IsChecked = false;
 
+        UpdateSectionDots();
         ApplyCurrent();
         SchedulePreview();
     }
@@ -684,6 +753,7 @@ public partial class MainWindow : Window
         _adjustedBmp = new WriteableBitmap(_previewSource.Width, _previewSource.Height, 96, 96, PixelFormats.Bgra32, null);
         OriginalImage.Source = _originalBmp;
         RenderPreview();
+        if (_config.Profiles.Count > 0) BuildProfileCards();
         _quick.Refresh();
     }
 
@@ -789,7 +859,7 @@ public partial class MainWindow : Window
         ShowFromTray();
 
         if (shot == null) return;
-        string path = Path.Combine(AppConfig.Dir, "preview.png");
+        string path = IOPath.Combine(AppConfig.Dir, "preview.png");
         try
         {
             Directory.CreateDirectory(AppConfig.Dir);
@@ -807,6 +877,7 @@ public partial class MainWindow : Window
         OriginalImage.Source = _originalBmp;
         if (_live) SetStatus(Loc.T("CaptureHint"));
         RenderPreview();
+        BuildProfileCards();
         _quick.Refresh();
     }
 
@@ -826,17 +897,20 @@ public partial class MainWindow : Window
         LoadPreviewSource();
     }
 
-    private void LiveSwitch_Changed(object sender, RoutedEventArgs e)
+    private void LiveSwitch_Click(object sender, RoutedEventArgs e)
     {
-        if (_suppress || _gamma == null || (LiveSwitch.IsChecked == true) == _live) return;
+        if (_suppress) return;
         SetLive(LiveSwitch.IsChecked == true);
     }
 
     private void PowerButton_Click(object sender, RoutedEventArgs e) => SetLive(PowerButton.IsChecked == true);
 
-    // ================= Profiles =================
+    // ================= Profiles (3-panel sidebar cards + editor) =================
 
-    private Profile? SelectedProfile => ProfileBox.SelectedItem as Profile;
+    private Profile? SelectedProfile =>
+        _selectedProfileIndex >= 0 && _selectedProfileIndex < _config.Profiles.Count
+            ? _config.Profiles[_selectedProfileIndex]
+            : null;
 
     private void FillMonitors(int selectIndex)
     {
@@ -851,20 +925,210 @@ public partial class MainWindow : Window
 
     private void FillProfiles(int selectIndex)
     {
-        bool old = _suppress;
-        _suppress = true;
-        ProfileBox.ItemsSource = null;
-        ProfileBox.ItemsSource = _config.Profiles;
-        ProfileBox.SelectedIndex = Math.Min(selectIndex, _config.Profiles.Count - 1);
-        _suppress = old;
+        _selectedProfileIndex = _config.Profiles.Count == 0
+            ? -1
+            : Math.Clamp(selectIndex, 0, _config.Profiles.Count - 1);
+        BuildProfileCards();
         ShowSelectedProfile();
+    }
+
+    private void BuildProfileCards()
+    {
+        ProfileListPanel.Children.Clear();
+        _profileCards.Clear();
+        NoProfilesText.Visibility = _config.Profiles.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        var thumbSrc = _previewSource?.Thumbnail(128);
+        for (int i = 0; i < _config.Profiles.Count; i++)
+        {
+            int index = i;
+            var p = _config.Profiles[i];
+
+            var accentBar = new Border
+            {
+                Width = 3,
+                CornerRadius = new CornerRadius(2),
+                Margin = new Thickness(0, 2, 8, 2),
+                Background = Brushes.Transparent,
+            };
+
+            Border? thumbBorder = null;
+            if (thumbSrc != null)
+            {
+                var bmp = new WriteableBitmap(thumbSrc.Width, thumbSrc.Height, 96, 96, PixelFormats.Bgra32, null);
+                thumbSrc.RenderInto(bmp, p.Settings);
+                thumbBorder = new Border
+                {
+                    Width = 44,
+                    Height = 30,
+                    CornerRadius = new CornerRadius(5),
+                    ClipToBounds = true,
+                    Margin = new Thickness(0, 0, 9, 0),
+                    BorderBrush = (Brush)FindResource("Line"),
+                    BorderThickness = new Thickness(1),
+                    Child = new Image { Source = bmp, Stretch = Stretch.UniformToFill },
+                };
+            }
+
+            var activeDot = new Ellipse
+            {
+                Width = 7,
+                Height = 7,
+                Fill = (Brush)FindResource("Success"),
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed,
+            };
+
+            var nameBlock = new TextBlock
+            {
+                Text = p.Name,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 12,
+                Foreground = (Brush)FindResource("Text"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            var topRow = new DockPanel { LastChildFill = true };
+            DockPanel.SetDock(activeDot, Dock.Right);
+            topRow.Children.Add(activeDot);
+            topRow.Children.Add(nameBlock);
+
+            var badges = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            if (!string.IsNullOrWhiteSpace(p.Hotkey))
+                badges.Children.Add(MakeMetaBadge(p.Hotkey, isMonospace: true));
+            if (!string.IsNullOrWhiteSpace(p.ProcessName))
+            {
+                string proc = p.ProcessName.Split(',')[0].Trim();
+                badges.Children.Add(MakeMetaBadge(proc, isMonospace: false));
+            }
+            if (!string.IsNullOrWhiteSpace(p.Monitor))
+                badges.Children.Add(MakeMetaBadge(p.Monitor.Replace(@"\\.\DISPLAY", "#"), isMonospace: true));
+
+            var textCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            textCol.Children.Add(topRow);
+            if (badges.Children.Count > 0) textCol.Children.Add(badges);
+
+            var row = new DockPanel { LastChildFill = true };
+            DockPanel.SetDock(accentBar, Dock.Left);
+            row.Children.Add(accentBar);
+            if (thumbBorder != null)
+            {
+                DockPanel.SetDock(thumbBorder, Dock.Left);
+                row.Children.Add(thumbBorder);
+            }
+            row.Children.Add(textCol);
+
+            var cardBorder = new Border
+            {
+                Background = (Brush)FindResource("Card"),
+                BorderBrush = (Brush)FindResource("Line"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(7, 7, 9, 7),
+                Child = row,
+            };
+
+            var btn = new Button
+            {
+                Margin = new Thickness(0, 0, 0, 7),
+                Padding = new Thickness(0),
+                Cursor = Cursors.Hand,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Content = cardBorder,
+                Template = CreateBareButtonTemplate(),
+            };
+            btn.MouseEnter += (_, _) => UpdateProfileCardStates(hoverIndex: index);
+            btn.MouseLeave += (_, _) => UpdateProfileCardStates();
+            btn.Click += (_, _) =>
+            {
+                _selectedProfileIndex = index;
+                ApplyProfile(p);
+            };
+
+            ProfileListPanel.Children.Add(btn);
+            _profileCards.Add(new ProfileCardRef(p, cardBorder, accentBar, activeDot));
+        }
+
+        UpdateProfileCardStates();
+    }
+
+    private static ControlTemplate CreateBareButtonTemplate()
+    {
+        var template = new ControlTemplate(typeof(Button));
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        template.VisualTree = presenter;
+        return template;
+    }
+
+    private Border MakeMetaBadge(string text, bool isMonospace) => new()
+    {
+        Background = (Brush)FindResource("Field"),
+        BorderBrush = (Brush)FindResource("Line"),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(4),
+        Padding = new Thickness(5, 1, 5, 1),
+        Margin = new Thickness(0, 0, 4, 2),
+        Child = new TextBlock
+        {
+            Text = text,
+            FontSize = 10,
+            FontFamily = isMonospace ? new FontFamily("Consolas") : new FontFamily("Segoe UI"),
+            Foreground = (Brush)FindResource("Dim"),
+            MaxWidth = 110,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        },
+    };
+
+    private void UpdateProfileCardStates(int hoverIndex = -1)
+    {
+        for (int i = 0; i < _profileCards.Count; i++)
+        {
+            var c = _profileCards[i];
+            bool isActive = !string.IsNullOrEmpty(_activeProfileName) && _activeProfileName == c.Profile.Name;
+            bool isSelected = i == _selectedProfileIndex;
+            bool isHovered = i == hoverIndex;
+
+            c.CardBorder.Background = (Brush)FindResource(isActive ? "AccentSoft" : isHovered ? "FieldHover" : isSelected ? "Field" : "Card");
+            c.CardBorder.BorderBrush = (Brush)FindResource(isActive ? "AccentBorder" : (isSelected || isHovered) ? "LineHover" : "Line");
+            c.AccentBar.Background = (Brush)FindResource(isActive ? "Accent" : isSelected ? "LineHover" : "Bg");
+            if (!isActive && !isSelected) c.AccentBar.Background = Brushes.Transparent;
+            c.ActiveDot.Visibility = isActive && _live ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private void ShowSelectedProfile()
     {
-        ProfileNameBox.Text = SelectedProfile?.Name ?? "";
-        ProfileHotkeyBox.Text = SelectedProfile?.Hotkey ?? "";
-        ProcessBox.Text = SelectedProfile?.ProcessName ?? "";
+        bool old = _suppress;
+        _suppress = true;
+        var p = SelectedProfile;
+        ProfileNameBox.Text = p?.Name ?? "";
+        ProfileHotkeyBox.Text = p?.Hotkey ?? "";
+        ProcessBox.Text = p?.ProcessName ?? "";
+        bool has = p != null;
+        ProfileNameBox.IsEnabled = has;
+        ProfileHotkeyBox.IsEnabled = has;
+        ProcessBox.IsEnabled = has;
+        SaveProfileBtn.IsEnabled = has;
+        DeleteProfileBtn.IsEnabled = has;
+        _suppress = old;
+        UpdateDirtyState();
+        UpdateProfileCardStates();
+    }
+
+    private void UpdateDirtyState()
+    {
+        bool show = SelectedProfile != null && _profileDirty;
+        UnsavedBadge.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        SaveProfileBtn.Style = (Style)FindResource(show ? "PrimaryButton" : typeof(Button));
+    }
+
+    private void ProfileField_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (_suppress || SelectedProfile == null) return;
+        _profileDirty = true;
+        UpdateDirtyState();
     }
 
     /// <summary>Call after any profile change: persists, refreshes lists, tray menu and hotkeys.</summary>
@@ -879,16 +1143,6 @@ public partial class MainWindow : Window
         _quick.Refresh();
     }
 
-    private void ProfileBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_suppress) ShowSelectedProfile();
-    }
-
-    private void ApplyProfile_Click(object sender, RoutedEventArgs e)
-    {
-        if (SelectedProfile != null) ApplyProfile(SelectedProfile);
-    }
-
     private void SaveProfile_Click(object sender, RoutedEventArgs e)
     {
         var p = SelectedProfile;
@@ -898,31 +1152,68 @@ public partial class MainWindow : Window
         p.Monitor = SelectedMonitor;
         p.ProcessName = ProcessBox.Text.Trim();
         p.Settings = _current.Clone();
-        ProfilesChanged(ProfileBox.SelectedIndex);
+        _activeProfileName = p.Name;
+        _profileDirty = false;
+        ProfilesChanged(_selectedProfileIndex);
+        UpdateHeader();
         SetStatus(string.Format(Loc.T("StatusSaved"), p.Name));
     }
 
     private void NewProfile_Click(object sender, RoutedEventArgs e)
     {
-        string name = ProfileNameBox.Text.Trim();
-        if (name.Length == 0 || _config.Profiles.Any(p => p.Name == name))
-            name = $"{Loc.T("NewProfile")} {_config.Profiles.Count + 1}";
-        _config.Profiles.Add(new Profile
+        string baseName = Loc.T("NewProfile");
+        int n = _config.Profiles.Count + 1;
+        string name = $"{baseName} {n}";
+        while (_config.Profiles.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
+            name = $"{baseName} {++n}";
+
+        var profile = new Profile
         {
             Name = name,
             Monitor = SelectedMonitor,
-            ProcessName = ProcessBox.Text.Trim(),
             Settings = _current.Clone(),
-        });
+        };
+        _config.Profiles.Add(profile);
+        _activeProfileName = profile.Name;
+        _profileDirty = false;
         ProfilesChanged(_config.Profiles.Count - 1);
+        UpdateHeader();
+        ProfileNameBox.Focus();
+        ProfileNameBox.SelectAll();
+    }
+
+    private void DuplicateProfile_Click(object sender, RoutedEventArgs e)
+    {
+        var src = SelectedProfile;
+        string raw = src != null ? src.Name : Loc.T("NewProfile");
+        string name = $"{raw} (2)";
+        int n = 2;
+        while (_config.Profiles.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
+            name = $"{raw} ({++n})";
+
+        var copy = new Profile
+        {
+            Name = name,
+            Monitor = src?.Monitor ?? SelectedMonitor,
+            ProcessName = src?.ProcessName ?? "",
+            Settings = (src?.Settings ?? _current).Clone(),
+        };
+        _config.Profiles.Add(copy);
+        _profileDirty = false;
+        ProfilesChanged(_config.Profiles.Count - 1);
+        ProfileNameBox.Focus();
+        ProfileNameBox.SelectAll();
     }
 
     private void DeleteProfile_Click(object sender, RoutedEventArgs e)
     {
-        int index = ProfileBox.SelectedIndex;
-        if (index < 0) return;
+        int index = _selectedProfileIndex;
+        if (index < 0 || index >= _config.Profiles.Count) return;
+        if (_activeProfileName == _config.Profiles[index].Name) _activeProfileName = "";
         _config.Profiles.RemoveAt(index);
+        _profileDirty = false;
         ProfilesChanged(Math.Max(0, index - 1));
+        UpdateHeader();
     }
 
     private void BrowseProcess_Click(object sender, RoutedEventArgs e)
@@ -934,7 +1225,7 @@ public partial class MainWindow : Window
         };
         if (dlg.ShowDialog(this) != true) return;
 
-        string exe = Path.GetFileName(dlg.FileName);
+        string exe = IOPath.GetFileName(dlg.FileName);
         string existing = ProcessBox.Text.Trim();
         ProcessBox.Text = string.IsNullOrEmpty(existing) ? exe : $"{existing}, {exe}";
     }
@@ -988,6 +1279,7 @@ public partial class MainWindow : Window
         if (sender == ResetHotkeyBox) _config.ResetHotkey = text;
         else if (SelectedProfile != null) SelectedProfile.Hotkey = text;
         _config.Save();
+        BuildProfileCards();
         BuildTrayMenu();
         RegisterHotkeys();
         _quick.Refresh();
@@ -1160,13 +1452,26 @@ public partial class MainWindow : Window
         RangeText.Text = _rangeJustSet ? Loc.T("RangeDone") : Loc.T("RangeNotice");
         RangeButton.Visibility = unlocked ? Visibility.Collapsed : Visibility.Visible;
 
-        var hdr = Hdr.EnabledDisplays();
-        HdrNotice.Visibility = hdr.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        HdrText.Text = string.Format(Loc.T("HdrNotice"), string.Join(", ", hdr.Select(d => d.Replace(@"\\.\DISPLAY", "#"))));
+        RangeStatusText.Text = unlocked ? Loc.T("RangeUnlocked") : Loc.T("RangeLimited");
+        RangeStatusText.Foreground = (Brush)FindResource(unlocked ? "Success" : "WarnText");
+        OptionsUnlockBtn.Visibility = unlocked ? Visibility.Collapsed : Visibility.Visible;
 
-        UpdateNotice.Visibility = _availableUpdate != null ? Visibility.Visible : Visibility.Collapsed;
+        var hdr = Hdr.EnabledDisplays();
+        string hdrList = string.Join(", ", hdr.Select(d => d.Replace(@"\\.\DISPLAY", "#")));
+        HdrNotice.Visibility = hdr.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        HdrText.Text = string.Format(Loc.T("HdrNotice"), hdrList);
+
+        HdrStatusText.Text = hdr.Count > 0 ? string.Format(Loc.T("HdrActiveShort"), hdrList) : Loc.T("HdrOff");
+        HdrStatusText.Foreground = (Brush)FindResource(hdr.Count > 0 ? "WarnText" : "Success");
+
+        bool hasUpdate = _availableUpdate != null;
+        UpdateNotice.Visibility = hasUpdate ? Visibility.Visible : Visibility.Collapsed;
         if (_availableUpdate != null)
             UpdateText.Text = string.Format(Loc.T("UpdateNotice"), _availableUpdate.Tag, UpdateChecker.CurrentVersionText);
+
+        VersionPill.Background = (Brush)FindResource(hasUpdate ? "AccentSoft" : "Field");
+        VersionPill.BorderBrush = (Brush)FindResource(hasUpdate ? "AccentBorder" : "Line");
+        VersionText.Foreground = (Brush)FindResource(hasUpdate ? "Accent" : "Dim");
     }
 
     private async Task CheckForUpdatesAsync(bool manual)
@@ -1205,6 +1510,8 @@ public partial class MainWindow : Window
         if (_availableUpdate != null) UpdateChecker.OpenReleasePage(_availableUpdate.Url);
     }
 
+    private void CheckUpdatesBtn_Click(object sender, RoutedEventArgs e) => _ = CheckForUpdatesAsync(manual: true);
+
     private void VersionText_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
@@ -1214,13 +1521,16 @@ public partial class MainWindow : Window
     private void SetStatus(string text)
     {
         StatusText.Text = text;
-        StatusText.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        bool has = !string.IsNullOrEmpty(text);
+        StatusText.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+        StatusDot.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>Refreshes the title-bar power/profile pill, tray tooltip, tray menu and quick panel.</summary>
+    /// <summary>Refreshes the title-bar power/profile pill, profile cards, tray tooltip, tray menu and quick panel.</summary>
     private void UpdateHeader()
     {
         PowerButton.IsChecked = _live;
+        LiveDot.Fill = (Brush)FindResource(_live ? "Success" : "Muted");
         ActiveProfileText.Text = string.IsNullOrEmpty(_activeProfileName) ? Loc.T("ManualSettings") : _activeProfileName;
         string target = (MonitorBox.SelectedItem as MonitorInfo)?.Label ?? "";
         ActiveStateText.Text = _live ? target : Loc.T("StateOff");
@@ -1228,6 +1538,7 @@ public partial class MainWindow : Window
 
         string tip = "GammaDeck" + (string.IsNullOrEmpty(_activeProfileName) ? "" : " - " + _activeProfileName) + (_live ? "" : " (off)");
         _tray.Text = tip.Length > 63 ? tip[..63] : tip;
+        UpdateProfileCardStates();
         BuildTrayMenu();
         _quick?.Refresh();
     }
@@ -1267,7 +1578,7 @@ public partial class MainWindow : Window
     {
         _quick.Hide();
         Show();
-        WindowState = WindowState.Normal;
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
     }
 
@@ -1277,6 +1588,7 @@ public partial class MainWindow : Window
         _config.Save();
         Loc.Apply(_config.Language);
         FillMonitors(MonitorBox.SelectedIndex);
+        BuildProfileCards();
         SetStatus("");
         RefreshNotices();
         UpdateHeader();
@@ -1285,13 +1597,18 @@ public partial class MainWindow : Window
 
     private void Window_Activated(object sender, EventArgs e) => RefreshNotices();
 
-    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    private void Window_StateChanged(object sender, EventArgs e)
     {
-        if (e.ClickCount == 2) WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-        else DragMove();
+        bool max = WindowState == WindowState.Maximized;
+        RootFrame.Margin = max ? new Thickness(7) : new Thickness(0);
+        RootFrame.BorderThickness = max ? new Thickness(0) : new Thickness(1);
+        MaxButtonIcon.Text = max ? "\uE923" : "\uE922";
     }
 
     private void Minimize_Click(object sender, RoutedEventArgs e) => Hide();
+
+    private void Maximize_Click(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 

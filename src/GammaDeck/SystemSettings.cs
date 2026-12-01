@@ -16,8 +16,12 @@ internal static class GammaRange
 
     public static bool IsUnlocked()
     {
-        using var key = Registry.LocalMachine.OpenSubKey(KeyPath);
-        return key?.GetValue(ValueName) is int v && v == 256;
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(KeyPath);
+            return key?.GetValue(ValueName) is int v && v == 256;
+        }
+        catch (Exception) { return false; }
     }
 
     /// <summary>Runs inside the elevated helper process.</summary>
@@ -59,8 +63,12 @@ internal static class AutoStart
 
     public static bool IsEnabled()
     {
-        using var key = Registry.CurrentUser.OpenSubKey(RunKey);
-        return key?.GetValue(Name) != null;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+            return key?.GetValue(Name) != null;
+        }
+        catch (Exception) { return false; }
     }
 
     public static void Set(bool enabled)

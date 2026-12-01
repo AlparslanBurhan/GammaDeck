@@ -1,39 +1,33 @@
 # GammaDeck
 
-A dark, game-oriented Windows tool for screen **gamma, tone, color and curves**, with profiles, global hotkeys and a tray quick panel.
+A modern dark-studio Windows tool for screen **gamma, tone, color, curves, and monitor sharpness**, with profiles, global hotkeys, and a tray quick panel.
 The main use case: switching to a brighter "night" profile with one key so dark games (e.g. Escape from Tarkov) become visible, and back again.
 
 UI in **English and Turkish** (switchable, defaults to the system language).
 
 ## Features
 
-- **Adjust tab**
-  - *Light:* gamma, exposure, brightness, contrast, black point, black level, white level, shadows, highlights
-  - *Color:* saturation, temperature (K), green–magenta, tint color + strength
-  - *Sharpen:* the monitor's own sharpness over DDC/CI (external monitors that support it)
-  - *Black & White* and *Colorblind* correction (protanopia / deuteranopia / tritanopia)
-- **Curves tab:** point-based RGB / R / G / B tone curves
-- **Channels tab:** per-channel gamma / brightness / contrast
-- **Before / after preview** with a draggable split, on a built-in test pattern (near-black steps show shadow detail), a loaded image or a screenshot. "Show on screen" off = edit against the preview without touching the screen
-- Built-in presets: Default, Night, Vivid, Warm, Cinema, Daylight
-- **Tray quick panel** (left-click the tray icon): on/off, profile tiles with previews, screen dim, eye care (warm tint), reset, quit
-- Per-monitor or all monitors, including display hotplug support
-- Profiles (e.g. *Desktop*, *Tarkov Night*) with global hotkeys (defaults: `Ctrl+Alt+1`, `Ctrl+Alt+2`; reset: `Ctrl+Alt+0`)
-- Optional automatic profile switching by foreground app/game (e.g. `EscapeFromTarkov.exe`), restoring your previous colors when you Alt-Tab out
-- Tray icon with quick profile switching (active checkmark); optional start with Windows and optional auto-apply of last active profile on startup
-- The original ramp is saved at startup and restored on exit and on crashes
-- Optional re-apply every 2.5 s, for games that reset the ramp in exclusive fullscreen
-- Detects the `GdiIcmGammaRange` limit and HDR (see below)
+- **3-panel Studio UI** with visual profile cards, live before/after split preview, and card-based adjustment inspector
+- **Light & Tone:** Gamma, Exposure, Brightness, Contrast, Black Point, Black Level, White Level, Shadows, and Highlights (with inline numeric entry and double-click / right-click reset)
+- **Color & Filters:** Color Temperature (Kelvin), Green–Magenta tint, Hue/Strength tint, Saturation, Black & White, and Colorblind correction (Protanopia, Deuteranopia, Tritanopia)
+- **Tone Curves & Per-Channel Tuning:** Interactive RGB / R / G / B monotone cubic curve editor + per-channel Gamma / Brightness / Contrast
+- **Monitor Sharpness (DDC/CI):** Reads and adjusts hardware monitor sharpness over `dxva2.dll` (VCP `0x87`) on supported displays
+- **Before / After Preview:** Built-in test pattern, custom image loading, or one-click screen capture with a draggable split slider and quick presets (*Default, Night, Vivid, Warm, Cinema, Daylight*)
+- **Tray Quick Panel:** Left-click the tray icon for instant profile switching, **Screen Dim** (0–80%), and **Eye Care** (4200 K) overlay
+- **Profiles, Hotkeys & Auto-Switch:** Per-monitor or all-monitor profiles with global hotkeys (defaults: `Ctrl+Alt+1`, `Ctrl+Alt+2`; reset: `Ctrl+Alt+0`) and automatic foreground app/game switching (`EscapeFromTarkov.exe`, restores previous colors on Alt-Tab)
+- **Safe Lifecycle:** Original gamma ramps, color matrix, and DDC/CI sharpness are restored on exit and on crashes; optional 2.5 s re-apply and `GdiIcmGammaRange` / HDR detection
 
 Profiles and settings are stored in `%AppData%\GammaDeck\config.json`.
 
 ## How it works / anti-cheat
 
-GammaDeck only calls the Windows GDI functions `GetDeviceGammaRamp` / `SetDeviceGammaRamp`, which set the GPU's output lookup table (the same mechanism as Windows calibration and old tools like Gamma Panel).
-If auto-profile switching is enabled for an app, it only reads the foreground window's executable filename via `GetForegroundWindow` and a Toolhelp process snapshot (`CreateToolhelp32Snapshot`). It never opens a handle to the game process.
-Saturation, black & white and colorblind correction need cross-channel mixing, which a gamma ramp cannot do; they use the Windows Magnification API (`MagSetFullscreenColorEffect`, the same engine as the built-in Windows color filters). Sharpness is sent to the monitor itself over DDC/CI (`SetVCPFeature`, VCP 0x87), like its on-screen menu.
-It does **not** inject into, hook, overlay or read memory of game processes, so anti-cheat systems such as BattlEye have nothing to detect in a game.
-It works on NVIDIA, AMD and Intel GPUs. (No warranty: every game's rules are its own.)
+GammaDeck uses standard Windows APIs only:
+- `GetDeviceGammaRamp` / `SetDeviceGammaRamp` (GDI) for tone and white-balance LUTs
+- `MagSetFullscreenColorEffect` (Windows Magnification API, same mechanism as built-in Windows color filters) for Saturation, Black & White, and Colorblind matrices
+- `GetVCPFeatureAndVCPFeatureReply` / `SetVCPFeature` (`dxva2.dll` DDC/CI) for hardware sharpness
+- `GetForegroundWindow` + `CreateToolhelp32Snapshot` when auto-profile switching is enabled (never opens a handle to game processes)
+
+It does **not** inject into, hook, overlay, or read memory of game processes. (No warranty: every game's rules are its own.)
 
 ## Windows gamma range limit
 
@@ -50,10 +44,9 @@ GammaDeck shows a notice when the value is missing and offers a button that sets
 ## Limitations
 
 - **HDR:** gamma ramps have no effect while Windows HDR is on. GammaDeck shows a notice; turn HDR off for that display.
-- Some exclusive-fullscreen games reset the ramp; keep "re-apply" enabled. Borderless windowed mode works most reliably.
-- Saturation / B&W / colorblind (color filter engine) affect all monitors and are bypassed by exclusive fullscreen; use borderless windowed. They may also conflict with Windows' own color filters.
-- Sharpen only works on monitors that answer DDC/CI; laptop panels usually don't.
-- True vibrance (saturating only dull colors) and real image sharpening would need shader injection, so they are not included.
+- **Saturation / B&W / Colorblind:** use the Windows desktop compositor color filter (`Magnification.dll`), which applies across all monitors and requires windowed / borderless mode in games (exclusive fullscreen bypasses it).
+- **DDC/CI Sharpness:** laptop internal panels and monitors with DDC/CI disabled in their OSD do not respond.
+- Some exclusive-fullscreen games reset the gamma ramp; keep "Re-apply every 2.5 s" enabled or use borderless windowed mode.
 
 ## Download / SmartScreen
 
@@ -70,25 +63,22 @@ dotnet test tests/GammaDeck.Tests/GammaDeck.Tests.csproj
 dotnet publish src/GammaDeck/GammaDeck.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
 ```
 
-Pushing a tag like `v1.0.0` runs the GitHub Actions workflow, which builds the exe and attaches it to a release.
+Pushing a tag like `v1.3.0` runs the GitHub Actions workflow, which builds the exe and attaches it to a release.
 
 ---
 
 ## Türkçe
 
-**GammaDeck**, ekranın gama, ton, renk ve eğri ayarlarını değiştiren koyu temalı, oyun odaklı bir Windows aracıdır. Asıl amaç: Escape from Tarkov gibi karanlık oyunlarda tek tuşla daha aydınlık bir "gece" profiline geçmek.
+**GammaDeck**, ekranın **gama, ton, renk, eğri ve monitör keskinliği** ayarlarını yöneten; profiller, genel kısayollar ve tepsi hızlı paneli sunan modern koyu temalı bir Windows aracıdır. Asıl amaç: Escape from Tarkov gibi karanlık oyunlarda tek tuşla daha aydınlık bir "gece" profiline geçmek.
 
-- **Ayarlar:** Işık (gama, pozlama, parlaklık, kontrast, siyah noktası/seviyesi, beyaz seviyesi, gölgeler, parlak tonlar), Renk (doygunluk, sıcaklık, yeşil–magenta, ton rengi), Keskinlik (monitörün kendi ayarı, DDC/CI), Siyah & Beyaz, Renk Körlüğü. Ayrıca Eğriler ve Kanallar sekmeleri.
-- **Önizleme:** Test deseni, yüklenen resim veya ekran görüntüsü üzerinde sürüklenebilir önce/sonra karşılaştırması. "Ekranda göster" kapalıyken ekran değişmez, sadece önizleme değişir. Hazır presetler: Varsayılan, Gece, Canlı, Sıcak, Sinema, Gündüz.
-- **Tray paneli:** Tray simgesine sol tıklayınca açılır: aç/kapat, önizlemeli profil kutuları, ekran karartma, göz koruma, sıfırla, çıkış.
-- **Doygunluk / Siyah-Beyaz / Renk Körlüğü** Windows'un renk filtresi motorunu (Magnification API) kullanır: tüm monitörleri etkiler, oyunlarda kenarlıksız pencere modu gerekir.
-
-- **Nasıl çalışır / anti-cheat:** Sadece Windows'un `SetDeviceGammaRamp` fonksiyonuyla ekran kartının çıkış eğrisini (LUT) değiştirir. Uygulama/oyun algılama aktifken yalnızca ön plandaki pencerenin `.exe` adını (`GetForegroundWindow` + `CreateToolhelp32Snapshot` süreç listesi) okur; oyun process'ine handle bile açmaz. Oyuna enjeksiyon, hook, overlay veya bellek okuma yoktur; bu yüzden BattlEye gibi anti-cheat sistemlerinin oyunda yakalayacağı bir şey yoktur.
-- **Profiller, kısayollar ve otomatik geçiş:** Varsayılan `Ctrl+Alt+1` (Masaüstü), `Ctrl+Alt+2` (Tarkov Gece), `Ctrl+Alt+0` (sıfırla). Her profile isteğe bağlı uygulama/oyun adı (örn. `EscapeFromTarkov.exe`) bağlanabilir; Alt-Tab ile çıkıldığında önceki renkler otomatik geri yüklenir. Ayarlar `%AppData%\GammaDeck\config.json` içinde.
-- **GdiIcmGammaRange:** Windows güçlü eğrileri varsayılan olarak reddeder. `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM` altında `GdiIcmGammaRange` = 256 (DWORD) bu sınırı kaldırır. Uygulama bunu sessizce yapmaz; yönetici onayı (UAC) isteyen bir buton sunar. Sonrasında oturumu kapatıp açın veya yeniden başlatın.
-- **HDR:** HDR açıkken gama eğrisi etkisizdir; uygulama bir uyarı gösterir.
+- **3 Bölmeli Stüdyo Arayüzü:** Sol panelde görsel profil kartları, ortada sürgülü Öncesi/Sonrası önizleme ve hazır ayarlar, sağda Işık/Renk/Keskinlik/Siyah-Beyaz/Renk Körlüğü, Etkileşimli Eğriler, Kanal bazlı ayar ve Seçenekler.
+- **Tepsi Hızlı Paneli:** Tepsi simgesine sol tıklayarak profiller arası hızlı geçiş yapabilir, **Ekran Karartma (%0–80)** ve **Göz Koruma (4200 K)** açabilirsiniz.
+- **Nasıl çalışır / anti-cheat:** Ton/gama için Windows GDI `SetDeviceGammaRamp`, doygunluk/renk körlüğü için Windows Büyütme API'si (`Magnification.dll`), keskinlik için DDC/CI (`dxva2.dll`) kullanır. Uygulama/oyun algılama aktifken yalnızca ön plandaki pencerenin `.exe` adını (`GetForegroundWindow` + `CreateToolhelp32Snapshot`) okur; oyun process'ine handle açmaz, enjeksiyon veya bellek okuma yapmaz.
+- **Profiller, kısayollar ve otomatik geçiş:** Varsayılan `Ctrl+Alt+1` (Masaüstü), `Ctrl+Alt+2` (Tarkov Gece), `Ctrl+Alt+0` (sıfırla). Her profile uygulama/oyun adı (örn. `EscapeFromTarkov.exe`) bağlanabilir; Alt-Tab ile çıkıldığında önceki renkler otomatik geri yüklenir. Ayarlar `%AppData%\GammaDeck\config.json` içindedir.
+- **GdiIcmGammaRange:** Windows güçlü eğrileri varsayılan olarak reddeder. `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM` altında `GdiIcmGammaRange` = 256 (DWORD) bu sınırı kaldırır. Uygulama bunu sessizce yapmaz; yönetici onayı (UAC) isteyen bir buton sunar.
+- **HDR:** HDR açıkken gama eğrisi etkisizdir; uygulama uyarı gösterir.
 - **SmartScreen:** Exe imzalı olmadığı için "Windows bilgisayarınızı korudu / bilinmeyen yayımcı" uyarısı çıkabilir: **Ek bilgi → Yine de çalıştır**.
-- Uygulama kapanırken veya çökerken orijinal ekran renklerini geri yükler.
+- Uygulama kapanırken veya çökerken orijinal ekran renklerini, renk matrisini ve monitör keskinliğini geri yükler.
 
 ## License
 

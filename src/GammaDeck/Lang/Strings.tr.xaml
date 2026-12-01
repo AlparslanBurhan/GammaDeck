@@ -133,4 +133,25 @@
     <sys:String x:Key="TrayShow">Göster</sys:String>
     <sys:String x:Key="TrayReset">Varsayılana sıfırla</sys:String>
     <sys:String x:Key="TrayExit">Çıkış</sys:String>
+
+    <!-- v1.3 Studio UI -->
+    <sys:String x:Key="TabOptions">Seçenekler</sys:String>
+    <sys:String x:Key="EditProfile">PROFİLİ DÜZENLE</sys:String>
+    <sys:String x:Key="DuplicateTip">Seçili profili kopyala</sys:String>
+    <sys:String x:Key="DeleteTip">Seçili profili sil</sys:String>
+    <sys:String x:Key="NewProfileBtn">+ Yeni</sys:String>
+    <sys:String x:Key="UnsavedBadge">Kaydedilmedi</sys:String>
+    <sys:String x:Key="NoProfiles">Henüz profil yok. Eklemek için + Yeni'ye tıklayın.</sys:String>
+    <sys:String x:Key="MaximizeTip">Ekranı Kapla / Küçült</sys:String>
+    <sys:String x:Key="OptionsBehavior">DAVRANIŞ</sys:String>
+    <sys:String x:Key="OptionsHotkeys">GENEL KISAYOLLAR</sys:String>
+    <sys:String x:Key="OptionsSystem">SİSTEM VE GÜNCELLEME</sys:String>
+    <sys:String x:Key="RangeStatusLabel">Gama aralığı</sys:String>
+    <sys:String x:Key="RangeUnlocked">Tam aralık açık (256)</sys:String>
+    <sys:String x:Key="RangeLimited">Windows varsayılanı (sınırlı)</sys:String>
+    <sys:String x:Key="HdrStatusLabel">HDR durumu</sys:String>
+    <sys:String x:Key="HdrOff">Kapalı (gama eğrileri aktif)</sys:String>
+    <sys:String x:Key="HdrActiveShort">Açık ({0})</sys:String>
+    <sys:String x:Key="CheckUpdatesBtn">Güncellemeleri denetle</sys:String>
+    <sys:String x:Key="QuickOpenTip">Tam stüdyo penceresini aç</sys:String>
 </ResourceDictionary>

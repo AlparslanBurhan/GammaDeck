@@ -19,7 +19,7 @@ internal static class Loc
         var dicts = Application.Current.Resources.MergedDictionaries;
         var fresh = new ResourceDictionary
         {
-            Source = new Uri($"pack://application:,,,/Lang/Strings.{Language}.xaml", UriKind.Absolute),
+            Source = new Uri($"pack://application:,,,/GammaDeck;component/Lang/Strings.{Language}.xaml", UriKind.Absolute),
         };
         var old = dicts.FirstOrDefault(d => d.Source?.OriginalString.Contains("Strings.") == true);
         if (old != null) dicts[dicts.IndexOf(old)] = fresh;

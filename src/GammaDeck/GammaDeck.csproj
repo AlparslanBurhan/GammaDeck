@@ -11,7 +11,7 @@
     <AssemblyName>GammaDeck</AssemblyName>
     <RootNamespace>GammaDeck</RootNamespace>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <Product>GammaDeck</Product>
     <Description>Screen gamma, tone, color and curves control for games, via the GPU gamma ramp.</Description>
   </PropertyGroup>

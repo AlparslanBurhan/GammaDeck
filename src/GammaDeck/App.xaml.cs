@@ -52,6 +52,8 @@ public partial class App : Application
     {
         try { _gamma?.RestoreAndClose(); }
         catch (Exception) { /* best effort while shutting down */ }
+        try { ColorEffect.Reset(); }
+        catch (Exception) { /* best effort while shutting down */ }
         try { Ddc.RestoreBlocking(); }
         catch (Exception) { /* monitor may be gone */ }
     }

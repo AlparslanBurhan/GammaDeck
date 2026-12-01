@@ -9,22 +9,24 @@ using System.Windows.Shapes;
 namespace GammaDeck;
 
 /// <summary>
-/// Label + value + slider row. The accent fill runs from the default value to the current value,
-/// so it is obvious what was changed. Double-click the label to reset; type into the value to set it.
+/// Label + modified indicator + numeric value + slider row. The accent fill runs from the default
+/// value to the current value. Double-click the label or right-click to reset; type into the value to set it.
 /// </summary>
 internal sealed class ParamSlider : UserControl
 {
-    private const double ThumbWidth = 18;
+    private const double ThumbWidth = 14;
 
     private readonly Slider _slider;
     private readonly TextBox _valueBox;
     private readonly Rectangle _fill;
     private readonly Border _track;
     private readonly Canvas _canvas;
+    private readonly Ellipse _dot;
     private readonly Func<double, string> _format;
     private bool _silent;
 
     public double Default { get; }
+    public bool IsModified => Math.Abs(_slider.Value - Default) >= 1e-6;
 
     /// <summary>Raised when the user changes the value (not when set from code).</summary>
     public event Action<double>? ValueChanged;
@@ -34,9 +36,15 @@ internal sealed class ParamSlider : UserControl
     {
         Default = defaultValue;
         _format = format;
-        Margin = new Thickness(0, 2, 0, 4);
+        Margin = new Thickness(0, 3, 0, 5);
 
-        var label = new TextBlock { Foreground = (Brush)FindResource("Text"), VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
+        var label = new TextBlock
+        {
+            Foreground = (Brush)FindResource("Text"),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Cursor = Cursors.Hand,
+        };
         label.SetResourceReference(TextBlock.TextProperty, labelKey);
         label.SetResourceReference(ToolTipProperty, "ResetParamTip");
         label.MouseLeftButtonDown += (_, e) =>
@@ -44,10 +52,24 @@ internal sealed class ParamSlider : UserControl
             if (e.ClickCount == 2) { SetValueFromUser(Default); e.Handled = true; }
         };
 
+        _dot = new Ellipse
+        {
+            Width = 5,
+            Height = 5,
+            Fill = (Brush)FindResource("Accent"),
+            Margin = new Thickness(6, 1, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+
+        var labelStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        labelStack.Children.Add(label);
+        labelStack.Children.Add(_dot);
+
         _valueBox = new TextBox
         {
             Style = (Style)FindResource("ValueBox"),
-            Width = 64,
+            Width = 66,
             HorizontalAlignment = HorizontalAlignment.Right,
             FontSize = 12,
         };
@@ -60,7 +82,7 @@ internal sealed class ParamSlider : UserControl
 
         _track = new Border
         {
-            Height = trackBrush != null ? 6 : 4,
+            Height = trackBrush != null ? 6 : 5,
             CornerRadius = new CornerRadius(3),
             Background = trackBrush ?? (Brush)FindResource("Line"),
             Margin = new Thickness(ThumbWidth / 2, 0, ThumbWidth / 2, 0),
@@ -68,7 +90,9 @@ internal sealed class ParamSlider : UserControl
         };
         _fill = new Rectangle
         {
-            Height = 4, RadiusX = 2, RadiusY = 2,
+            Height = 5,
+            RadiusX = 2.5,
+            RadiusY = 2.5,
             Fill = (Brush)FindResource("Accent"),
             Visibility = trackBrush != null ? Visibility.Collapsed : Visibility.Visible,
         };
@@ -78,9 +102,13 @@ internal sealed class ParamSlider : UserControl
         _slider = new Slider
         {
             Style = (Style)FindResource("ParamSliderStyle"),
-            Minimum = min, Maximum = max, Value = defaultValue,
-            SmallChange = step, LargeChange = step * 10,
-            TickFrequency = step, IsSnapToTickEnabled = true,
+            Minimum = min,
+            Maximum = max,
+            Value = defaultValue,
+            SmallChange = step,
+            LargeChange = step * 10,
+            TickFrequency = step,
+            IsSnapToTickEnabled = true,
         };
         _slider.ValueChanged += (_, e) =>
         {
@@ -88,8 +116,13 @@ internal sealed class ParamSlider : UserControl
             UpdateText();
             if (!_silent) ValueChanged?.Invoke(e.NewValue);
         };
+        _slider.MouseRightButtonUp += (_, e) =>
+        {
+            SetValueFromUser(Default);
+            e.Handled = true;
+        };
 
-        var sliderGrid = new Grid { Height = 18 };
+        var sliderGrid = new Grid { Height = 20 };
         sliderGrid.Children.Add(_track);
         sliderGrid.Children.Add(_canvas);
         sliderGrid.Children.Add(_slider);
@@ -98,7 +131,7 @@ internal sealed class ParamSlider : UserControl
         var top = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(_valueBox, Dock.Right);
         top.Children.Add(_valueBox);
-        top.Children.Add(label);
+        top.Children.Add(labelStack);
 
         var root = new StackPanel();
         root.Children.Add(top);
@@ -133,8 +166,10 @@ internal sealed class ParamSlider : UserControl
 
     private void UpdateText()
     {
+        bool modified = IsModified;
         if (!_valueBox.IsKeyboardFocused) _valueBox.Text = _format(_slider.Value);
-        _valueBox.Foreground = (Brush)FindResource(Math.Abs(_slider.Value - Default) < 1e-9 ? "Dim" : "Text");
+        _valueBox.Foreground = (Brush)FindResource(modified ? "Accent" : "Dim");
+        _dot.Visibility = modified ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateFill()

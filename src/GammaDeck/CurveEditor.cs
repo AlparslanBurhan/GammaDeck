@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Input;
@@ -9,16 +10,17 @@ namespace GammaDeck;
 
 /// <summary>
 /// Point-based tone curve editor. Click to add a point, drag to move it,
-/// right-click (or drag off the side) to remove it. End points only move vertically.
+/// right-click to remove it. End points only move vertically.
 /// </summary>
 internal sealed class CurveEditor : FrameworkElement
 {
-    private const double Pad = 8;
-    private const double HitRadius = 9;
+    private const double Pad = 10;
+    private const double HitRadius = 10;
     private const double MinGap = 0.02;
 
     private List<CurvePoint> _points = CurveSet.Identity();
     private int _drag = -1;
+    private int _hover = -1;
 
     public Brush CurveBrush { get; set; } = Brushes.White;
 
@@ -62,13 +64,14 @@ internal sealed class CurveEditor : FrameworkElement
         {
             var (x, y) = ToCurve(p);
             int index = _points.FindIndex(q => q.X > x);
-            if (index <= 0) return; // outside the end points
+            if (index <= 0) return;
             if (x - _points[index - 1].X < MinGap || _points[index].X - x < MinGap) return;
             _points.Insert(index, new CurvePoint(x, y));
             hit = index;
             CurveChanged?.Invoke();
         }
         _drag = hit;
+        _hover = hit;
         CaptureMouse();
         InvalidateVisual();
         e.Handled = true;
@@ -76,8 +79,20 @@ internal sealed class CurveEditor : FrameworkElement
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (_drag < 0) return;
-        var (x, y) = ToCurve(e.GetPosition(this));
+        var pos = e.GetPosition(this);
+        if (_drag < 0)
+        {
+            int h = HitTest(pos);
+            if (h != _hover)
+            {
+                _hover = h;
+                Cursor = h >= 0 ? Cursors.Hand : Cursors.Cross;
+                InvalidateVisual();
+            }
+            return;
+        }
+
+        var (x, y) = ToCurve(pos);
         var pt = _points[_drag];
         bool isEnd = _drag == 0 || _drag == _points.Count - 1;
         if (!isEnd)
@@ -85,6 +100,15 @@ internal sealed class CurveEditor : FrameworkElement
         pt.Y = y;
         InvalidateVisual();
         CurveChanged?.Invoke();
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        if (_drag < 0 && _hover >= 0)
+        {
+            _hover = -1;
+            InvalidateVisual();
+        }
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
@@ -101,6 +125,7 @@ internal sealed class CurveEditor : FrameworkElement
         if (hit > 0 && hit < _points.Count - 1)
         {
             _points.RemoveAt(hit);
+            _hover = -1;
             InvalidateVisual();
             CurveChanged?.Invoke();
         }
@@ -110,41 +135,93 @@ internal sealed class CurveEditor : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         var area = Area;
-        var bg = (Brush)FindResource("Panel");
-        var line = new Pen((Brush)FindResource("Line"), 1);
-        dc.DrawRoundedRectangle(bg, line, new Rect(0, 0, ActualWidth, ActualHeight), 6, 6);
+        var bg = new SolidColorBrush(Color.FromRgb(0x11, 0x14, 0x1A));
+        var border = new Pen((Brush)FindResource("Line"), 1);
+        dc.DrawRoundedRectangle(bg, border, new Rect(0, 0, ActualWidth, ActualHeight), 8, 8);
 
         // Quarter grid and identity diagonal.
+        var gridPen = new Pen(new SolidColorBrush(Color.FromRgb(0x22, 0x27, 0x33)), 1);
         for (int i = 1; i < 4; i++)
         {
             double gx = area.Left + area.Width * i / 4, gy = area.Top + area.Height * i / 4;
-            dc.DrawLine(line, new Point(gx, area.Top), new Point(gx, area.Bottom));
-            dc.DrawLine(line, new Point(area.Left, gy), new Point(area.Right, gy));
+            dc.DrawLine(gridPen, new Point(gx, area.Top), new Point(gx, area.Bottom));
+            dc.DrawLine(gridPen, new Point(area.Left, gy), new Point(area.Right, gy));
         }
         var dashed = new Pen((Brush)FindResource("LineHover"), 1) { DashStyle = DashStyles.Dash };
         dc.DrawLine(dashed, ToScreen(0, 0), ToScreen(1, 1));
 
-        // Curve.
+        // Curve + soft area fill underneath.
         var curve = new ToneCurve(_points);
-        var geo = new StreamGeometry();
-        using (var ctx = geo.Open())
+        var strokeGeo = new StreamGeometry();
+        var fillGeo = new StreamGeometry();
+        using (var sCtx = strokeGeo.Open())
+        using (var fCtx = fillGeo.Open())
         {
-            ctx.BeginFigure(ToScreen(0, curve.Eval(0)), false, false);
+            var start = ToScreen(0, curve.Eval(0));
+            sCtx.BeginFigure(start, false, false);
+            fCtx.BeginFigure(ToScreen(0, 0), true, true);
+            fCtx.LineTo(start, false, false);
             for (int i = 1; i <= 128; i++)
             {
                 double x = i / 128.0;
-                ctx.LineTo(ToScreen(x, curve.Eval(x)), true, false);
+                var pt = ToScreen(x, curve.Eval(x));
+                sCtx.LineTo(pt, true, false);
+                fCtx.LineTo(pt, false, false);
             }
+            fCtx.LineTo(ToScreen(1, 0), false, false);
         }
-        geo.Freeze();
-        dc.DrawGeometry(null, new Pen(CurveBrush, 2), geo);
+        strokeGeo.Freeze();
+        fillGeo.Freeze();
 
-        // Points.
-        var dark = (Brush)FindResource("Bg");
+        if (CurveBrush is SolidColorBrush scb)
+        {
+            var c = scb.Color;
+            var areaBrush = new LinearGradientBrush(
+                Color.FromArgb(44, c.R, c.G, c.B),
+                Color.FromArgb(0, c.R, c.G, c.B),
+                90);
+            areaBrush.Freeze();
+            dc.DrawGeometry(areaBrush, null, fillGeo);
+
+            var glowBrush = new SolidColorBrush(Color.FromArgb(55, c.R, c.G, c.B));
+            glowBrush.Freeze();
+            dc.DrawGeometry(null, new Pen(glowBrush, 5), strokeGeo);
+        }
+
+        dc.DrawGeometry(null, new Pen(CurveBrush, 2), strokeGeo);
+
+        // Control points.
+        var dark = bg;
         for (int i = 0; i < _points.Count; i++)
         {
             var s = ToScreen(_points[i].X, _points[i].Y);
-            dc.DrawEllipse(i == _drag ? CurveBrush : dark, new Pen(CurveBrush, 2), s, 5, 5);
+            bool active = i == _drag || i == _hover;
+            if (active && CurveBrush is SolidColorBrush pb)
+            {
+                var halo = new SolidColorBrush(Color.FromArgb(65, pb.Color.R, pb.Color.G, pb.Color.B));
+                halo.Freeze();
+                dc.DrawEllipse(halo, null, s, 9, 9);
+            }
+            dc.DrawEllipse(i == _drag ? CurveBrush : dark, new Pen(CurveBrush, 2), s, active ? 5.5 : 4.5, active ? 5.5 : 4.5);
+        }
+
+        // Coordinate readout badge while hovering or dragging a point.
+        int badgeIdx = _drag >= 0 ? _drag : _hover;
+        if (badgeIdx >= 0 && badgeIdx < _points.Count)
+        {
+            var pt = _points[badgeIdx];
+            string txt = $"{Math.Round(pt.X * 255):0} → {Math.Round(pt.Y * 255):0}";
+            var ft = new FormattedText(
+                txt,
+                CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                new Typeface("Consolas"),
+                11,
+                (Brush)FindResource("Text"),
+                VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            var pill = new Rect(area.Left + 4, area.Top + 4, ft.Width + 12, ft.Height + 6);
+            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(220, 0x1C, 0x20, 0x29)), border, pill, 5, 5);
+            dc.DrawText(ft, new Point(pill.Left + 6, pill.Top + 3));
         }
     }
 }
